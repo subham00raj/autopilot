@@ -37,7 +37,7 @@ def disable_console_logging():
 def get_logger(name: str) -> logging.Logger:
     """
     Returns a configured logger instance writing cleanly to `logs/agentx.log`.
-    Console logging is only added if CONSOLE_LOGS=true is explicitly set in environment.
+    Console logging is enabled by default, but can be disabled by setting CONSOLE_LOGS=false.
     """
     logger = logging.getLogger(name)
     
@@ -53,8 +53,8 @@ def get_logger(name: str) -> logging.Logger:
         fh.setFormatter(fh_fmt)
         logger.addHandler(fh)
         
-        # Console handler (Only if CONSOLE_LOGS=true)
-        if os.getenv("CONSOLE_LOGS", "false").lower() == "true":
+        # Console handler (Enabled by default)
+        if os.getenv("CONSOLE_LOGS", "true").lower() != "false":
             ch = logging.StreamHandler(sys.stdout)
             ch.setLevel(log_level)
             ch.setFormatter(ColorFormatter())

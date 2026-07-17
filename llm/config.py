@@ -36,5 +36,4 @@ TRACE_CONFIG = {
     "host": os.getenv("LANGFUSE_HOST"),
 }
 
-
 DEFAULT_MAX_RETRIES = 3

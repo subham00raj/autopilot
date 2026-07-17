@@ -2,7 +2,7 @@ from pydantic import BaseModel
 from typing import Type, List
 from llm.config import Provider
 from llm.factory import create_model
-from llm.trace import langfuse, langfuse_handler
+from llm.trace import langfuse_handler
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
 from logger import get_logger
 
@@ -25,7 +25,9 @@ class LLM:
     
 
 if __name__ == "__main__":
+    import asyncio
+
     llm = LLM(provider=Provider.GEMINI)
     prompt = "Hello, how are you?"
     response = llm.ainvoke([HumanMessage(content=prompt)])
-    print(response)
+    print(asyncio.run(response))

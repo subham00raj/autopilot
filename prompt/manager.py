@@ -11,14 +11,16 @@ class PromptManager:
     def __init__(self):
         self.prompts = {}
 
-    def fetch_prompt(self, name: str, type: str = "chat") -> Any:
+    @staticmethod
+    def fetch(name: str, type: str = "chat") -> Any:
         """Fetch a prompt from Langfuse by name."""
-        prompt = langfuse.get_prompt(name, type=type)
+        prompt =langfuse.get_prompt(name, type=type)
         return prompt
 
-
-if __name__ == "__main__":
-    prompt_manager = PromptManager()
-    prompt = prompt_manager.fetch_prompt("base-agent/planner.md", type="chat")
-    print("=== Fetched Prompt ===")
-    print(prompt.prompt)
+    def compile(self, name: str, type: str = "chat", **kwargs) -> Any:
+        """Fetch and compile a prompt with provided variables."""
+        prompt = self.fetch(name, type=type)
+        if kwargs:
+            compiled_prompt = prompt.compile(**kwargs)
+            return compiled_prompt
+        return prompt
