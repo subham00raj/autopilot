@@ -15,6 +15,7 @@ class BaseAgent:
     """
 
     planner_prompt = "base-agent/planner.md"
+    synthesizer_prompt = "base-agent/synthesizer.md"
 
     def __init__(self, state: AgentState, llm: Any, tools: Optional[List[Any]] = None):
         self.llm = llm
@@ -22,9 +23,9 @@ class BaseAgent:
         self.prompt_manager = PromptManager()
         self.tool_registry: Dict[str, Any] = {}
         if tools:
-            self.tool_registry = {
-                getattr(t, "name", t.__class__.__name__.lower()): t for t in tools
-            }
+            for t in tools:
+                name = getattr(t, "name", t.__class__.__name__).strip().lower()
+                self.tool_registry[name] = t
         logger.info(f"Initialized {self.__class__.__name__} with LLM provider: {getattr(llm, 'llm', llm).__class__.__name__}")
 
     async def plan(self) -> PlannerSchema:
@@ -43,17 +44,28 @@ class BaseAgent:
         Recursively maps runtime outputs into downstream step arguments.
         Replaces "$id" tokens or matching integers cleanly.
         """
-        if isinstance(data, str) and data.startswith("$"):
-            token = data.lstrip("$")
-            # Handle numerical IDs (like 1) or string IDs (like 'fetch_step')
-            lookup_key = int(token) if token.isdigit() else token
-            return results_store.get(lookup_key, data)
+        if isinstance(data, str):
+            if data.startswith("$"):
+                token = data.lstrip("$")
+                # Handle numerical IDs (like 1) or string IDs (like 'fetch_step')
+                lookup_key = int(token) if token.isdigit() else token
+                if lookup_key in results_store:
+                    return results_store[lookup_key]
+            # Handle string interpolation if token is embedded within string
+            for k, v in results_store.items():
+                token_str = f"${k}"
+                if token_str in data and isinstance(v, (str, int, float)):
+                    data = data.replace(token_str, str(v))
+            return data
         
         if isinstance(data, dict):
             return {k: self._resolve_runtime_values(v, results_store) for k, v in data.items()}
         
         if isinstance(data, list):
             return [self._resolve_runtime_values(item, results_store) for item in data]
+            
+        if hasattr(data, "key") and hasattr(data, "value"):
+            return {data.key: self._resolve_runtime_values(data.value, results_store)}
             
         return data
 
@@ -67,20 +79,28 @@ class BaseAgent:
         logger.info(f"Executing task : {step.task}")
 
         try:
-            if tool_name not in self.tool_registry:
+            lookup_name = tool_name.strip().lower().strip('\'"') if isinstance(tool_name, str) else tool_name
+            if lookup_name not in self.tool_registry:
                 raise KeyError(f"Tool '{tool_name}' is required by Step [{step_id}] but not registered.")
             
-            tool = self.tool_registry[tool_name]
+            tool = self.tool_registry[lookup_name]
             
             # Resolve placeholders using data matrix collected so far
             raw_input = getattr(step, "tool_input", {}) or {}
+            if isinstance(raw_input, list):
+                dict_input = {}
+                for item in raw_input:
+                    if hasattr(item, "key") and hasattr(item, "value"):
+                        dict_input[item.key] = item.value
+                    elif isinstance(item, dict) and "key" in item and "value" in item:
+                        dict_input[item["key"]] = item["value"]
+                raw_input = dict_input
+                
             resolved_inputs = self._resolve_runtime_values(raw_input, results_store)
             
             # Polmorphic execution invocation
             if hasattr(tool, "ainvoke"):
                 output = await tool.ainvoke(resolved_inputs)
-            elif hasattr(tool, "execute"):
-                output = await tool.execute(resolved_inputs)
             else:
                 output = await tool(resolved_inputs)
                 
@@ -145,80 +165,35 @@ class BaseAgent:
         self.state.context["execution_history"] = results_store
         
         return results_store
-    
 
-if __name__ == "__main__":
-    from llm.inference import LLM
-    from llm.config import Provider
-    from agent.state import AgentState
-    from agent.base import BaseAgent
-    import asyncio
+    async def synthesize(self, execution_results: Optional[Dict[Any, Any]] = None) -> str:
+        """
+        Synthesizes a natural language response answering the query based on execution results.
+        """
+        logger.info("Synthesizing final response from execution results.")
+        results = execution_results if execution_results is not None else self.state.context.get("execution_history", {})
+        try:
+            vars = {
+                "query": self.state.query,
+                "execution_results": str(results),
+                "context": str(self.state.context),
+            }
+            messages = self.prompt_manager.compile(self.synthesizer_prompt, type="chat", **vars)
+            response = await self.llm.ainvoke(messages)
+            return getattr(response, "content", str(response))
+        except Exception as e:
+            logger.warning(f"Could not fetch/compile '{self.synthesizer_prompt}', falling back to direct prompt: {e}")
+            from langchain_core.messages import SystemMessage, HumanMessage
+            sys_msg = SystemMessage(content="You are a helpful AI assistant. Answer the user's query comprehensively based on the provided execution results from tool runs.")
+            hum_msg = HumanMessage(content=f"User Query: {self.state.query}\n\nExecution Results:\n{results}")
+            response = await self.llm.ainvoke([sys_msg, hum_msg])
+            return getattr(response, "content", str(response))
 
-    # =========================================================
-    # 1. DEFINE REAL RUNNABLE TOOLS FOR THE REGISTRY
-    # =========================================================
-    class LocalWeatherApi:
-        @property
-        def name(self) -> str:
-            return "weather_api"
-
-        async def ainvoke(self, inputs: dict) -> dict:
-            logger.info("⏳ [API Call] Fetching weather matrix (taking 1.5s)...")
-            await asyncio.sleep(1.5)  # Simulates true network latency
-            return {"temp": "26°C", "conditions": "Clear Skies"}
-
-    class LocalFlightSearch:
-        @property
-        def name(self) -> str:
-            return "flight_search"
-
-        async def ainvoke(self, inputs: dict) -> dict:
-            logger.info("⏳ [API Call] Searching active flight options (taking 1.5s)...")
-            await asyncio.sleep(1.5)  # Simulates true network latency
-            return {"best_price": "₹45,000", "airline": "Air India", "duration": "7h 30m"}
-
-    class LocalWebSearch:
-        @property
-        def name(self) -> str:
-            return "web_search"
-
-        async def ainvoke(self, inputs: dict) -> dict:
-            # This step will run LAST because it depends on the dynamic output of previous tasks
-            logger.info(f"⏳ [API Call] Synthesizing summary with data payload: {inputs}...")
-            await asyncio.sleep(0.5)
-            return "Summary: Flight found for ₹45,000 via Air India under beautiful 26°C clear skies."
-
-
-    # =========================================================
-    # 2. INITIALIZE AGENT STATE WITH MORE COMPLEX PROMPT
-    # =========================================================
-    model = LLM(Provider.OPENAI)
-    
-    initial_state = AgentState(
-        query="Check flight prices from New Delhi to Tokyo, get current weather in Tokyo, and create a vacation overview summary.",
-        context="", 
-        tool_desc=(
-            "1. weather_api(location: str) -> {temp, conditions} Use for current weather lookups.\n"
-            "2. flight_search(origin: str, destination: str) -> {best_price, airline, duration} Use for live flight prices.\n"
-            "3. web_search(query: str) -> str Use to compile/synthesize final consolidated reports."
-        )
-    )
-
-    # Register all three tools
-    real_tools = [LocalWeatherApi(), LocalFlightSearch(), LocalWebSearch()] 
-    agent = BaseAgent(state=initial_state, llm=model, tools=real_tools)
-
-    # =========================================================
-    # 3. RUNTIME EXECUTION
-    # =========================================================
-    async def run_agent():
-        # Step A: Let your prompt manager & LLM generate a strict, non-linear PlannerSchema
-        plan = await agent.plan()
-    
-        # Step B: Watch the DAG execute branches 1 and 2 side-by-side
-        execution_results = await agent.execute(plan)
-        
-        print("\n--- Final Aggregated Execution Store Matrix ---")
-        print(execution_results)
-
-    asyncio.run(run_agent())
+    async def run(self) -> str:
+        """
+        Runs the full end-to-end agent workflow: plan -> execute -> synthesize.
+        """
+        plan = await self.plan()
+        results = await self.execute(plan)
+        response = await self.synthesize(results)
+        return response
