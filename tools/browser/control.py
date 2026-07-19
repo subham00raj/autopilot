@@ -23,5 +23,30 @@ async def main():
     with open("accessibility_tree_refs.json", "w", encoding="utf-8") as f:
         json.dump(compacted["refs"], f, indent=2, ensure_ascii=False)
 
-if __name__ == "__main__":
-    asyncio.run(main())
+class BrowserTool(BaseTool):
+    """
+    Agentic Browser Control
+    
+    A collection of tools that enable the AI agent to interact with web browsers using Playwright. 
+    These tools abstract away the complexities of browser automation, providing a simple interface 
+    for the agent to perform common browser operations.
+    """
+
+    def __init__(self, state: AgentState):
+        super().__init__(state)
+        self.page = None
+        self.browser = None
+        self.context = None
+        self.headless = True
+    
+    async def open(self, url: str):
+        """
+        Opens a new browser instance and navigates to the specified URL.
+        
+        Args:
+            url (str): The URL to navigate to.
+        """
+        p, browser, context, page = await self.init_browser()
+        await page.goto(url, wait_until="domcontentloaded")
+        await page.wait_for_timeout(self.timeout)
+        return page, browser, context

@@ -170,7 +170,7 @@ class BaseAgent:
         """
         Synthesizes a natural language response answering the query based on execution results.
         """
-        logger.info("Synthesizing final response from execution results.")
+        logger.info("Curating final response from execution results.")
         results = execution_results if execution_results is not None else self.state.context.get("execution_history", {})
         try:
             vars = {
@@ -180,14 +180,10 @@ class BaseAgent:
             }
             messages = self.prompt_manager.compile(self.synthesizer_prompt, type="chat", **vars)
             response = await self.llm.ainvoke(messages)
-            return getattr(response, "content", str(response))
+            return response.content
         except Exception as e:
-            logger.warning(f"Could not fetch/compile '{self.synthesizer_prompt}', falling back to direct prompt: {e}")
-            from langchain_core.messages import SystemMessage, HumanMessage
-            sys_msg = SystemMessage(content="You are a helpful AI assistant. Answer the user's query comprehensively based on the provided execution results from tool runs.")
-            hum_msg = HumanMessage(content=f"User Query: {self.state.query}\n\nExecution Results:\n{results}")
-            response = await self.llm.ainvoke([sys_msg, hum_msg])
-            return getattr(response, "content", str(response))
+            logger.error(f"Synthesizing failed: {str(e)}")
+            raise e
 
     async def run(self) -> str:
         """
