@@ -1,10 +1,15 @@
 import settings
 from langfuse import Langfuse
+from typing import Literal, Union
+
+from langfuse._client.constants import (
+    ObservationTypeGenerationLike,
+    ObservationTypeSpanLike,
+)
 from autopilot.middleware.base import (
     BaseMiddleware,
     MiddlewareContext,
 )
-
 
 TRACE_CONFIG = {
     "public_key": settings.langfuse_public_key,
@@ -14,12 +19,35 @@ TRACE_CONFIG = {
 
 langfuse = Langfuse(**TRACE_CONFIG)
 
+# For adding context to langfuse span read:
+# https://langfuse.com/docs/observability/features/observation-types
+
+ObservationTypeGenerationLike = Literal[
+    "generation",
+    "embedding",
+]
+
+ObservationTypeSpanLike = Literal[
+    "span",
+    "agent",
+    "tool",
+    "chain",
+    "retriever",
+    "evaluator",
+    "guardrail",
+]
+
+ObservationType = Union[
+    ObservationTypeGenerationLike,
+    ObservationTypeSpanLike,
+]
+
 class TracingMiddleware(BaseMiddleware):
 
     async def on_start(self, ctx: MiddlewareContext) -> None:
         observation = langfuse.start_observation(
-            name=f"{ctx.provider}.{ctx.method}",
-            as_type="generation",
+            name=ctx.provider,
+            as_type='generation',
             input=ctx.messages,
             model=ctx.model,
             metadata={

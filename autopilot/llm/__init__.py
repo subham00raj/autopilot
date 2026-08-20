@@ -1,10 +1,10 @@
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from llm.openai.chat import ChatOpenAI
-    from llm.anthropic.chat import ChatAnthropic
-    from llm.nvidia.chat import ChatNVIDIA
-    from llm.gemini.chat import ChatGemini
+    from autopilot.llm.openai.chat import ChatOpenAI
+    from autopilot.llm.anthropic.chat import ChatAnthropic
+    from autopilot.llm.nvidia.chat import ChatNVIDIA
+    from autopilot.llm.gemini.chat import ChatGemini
 
 __all__ = [
     "ChatOpenAI",
@@ -14,10 +14,10 @@ __all__ = [
 ]
 
 _LAZY_IMPORTS = {
-    "ChatOpenAI": "llm.openai.chat",
-    "ChatAnthropic": "llm.anthropic.chat",
-    "ChatNVIDIA": "llm.nvidia.chat",
-    "ChatGemini": "llm.gemini.chat",
+    "ChatOpenAI": "autopilot.llm.openai.chat",
+    "ChatAnthropic": "autopilot.llm.anthropic.chat",
+    "ChatNVIDIA": "autopilot.llm.nvidia.chat",
+    "ChatGemini": "autopilot.llm.gemini.chat",
 }
 
 

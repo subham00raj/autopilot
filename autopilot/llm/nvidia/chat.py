@@ -17,9 +17,9 @@ class ChatNVIDIA(BaseChatModel):
     def __init__(
         self,
         model: str,
-        temperature: float | None = 1.0,
-        top_p: float | None = 0.95,
-        max_output_tokens: int | None = 16384,
+        temperature: float | None = None,
+        top_p: float | None = None,
+        max_output_tokens: int | None = 163840,
         api_key: str = settings.nvidia_api_key,
         base_url: str = "https://integrate.api.nvidia.com/v1",
         timeout: float | None = None,
@@ -46,7 +46,7 @@ class ChatNVIDIA(BaseChatModel):
 
     @property
     def provider(self) -> str:
-        return "nvidia"
+        return "ChatNvidia"
 
     def get_client(self) -> AsyncOpenAI:
         return AsyncOpenAI(
@@ -195,17 +195,17 @@ class ChatNVIDIA(BaseChatModel):
 
 if __name__ == "__main__":
     import asyncio
+    from autopilot.middleware import LoggingMiddleware
+    from autopilot.middleware import MetricsMiddleware
+    from autopilot.middleware import TracingMiddleware
 
     class Response(BaseModel):
         response: str
         confidence: float
 
     async def main():
-        chat_model = ChatNVIDIA(model="nvidia/nemotron-3.5-lightning-30b-a3b")
-        messages = [{"role": "user", "content": "what is 2-3?"}]
-        response = await chat_model.ainvoke(messages, output_format=Response)
-        print(response)
-        print("\n\n")
+        chat_model = ChatNVIDIA(model="nvidia/nemotron-3.5-lightning-30b-a3b", middlewares=[LoggingMiddleware(), MetricsMiddleware(), TracingMiddleware()])
+        messages = [{"role": "user", "content": "Explain markov chain in around 50 words?"}]
         async for chunk in chat_model.astream(messages):
             print(chunk, end="", flush=True)
         print()

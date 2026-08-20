@@ -48,7 +48,7 @@ class ChatGemini(BaseChatModel):
 
     @property
     def provider(self) -> str:
-        return "gemini"
+        return "ChatGemini"
 
     @property
     def name(self) -> str:
@@ -61,22 +61,40 @@ class ChatGemini(BaseChatModel):
             "project": self.project,
             "location": self.location,
             "enterprise": self.enterprise,
-            "credentials": self.credentials
+            "credentials": self.credentials,
         }
         return {key: value for key, value in params.items() if value is not None}
 
-    def _get_model_params(self, **overrides: Any) -> dict[str, Any]:
-        params: dict[str, Any] = {
-            "model": self.model,
-            "top_p": self.top_p,
-            "max_output_tokens": self.max_output_tokens,
-        }
-        params = {key: value for key, value in params.items() if value is not None}
-        params.update(overrides)
-        return params
+    def _get_config(self, output_format: type[T] | None = None, **overrides: Any) -> types.GenerateContentConfig:
+        config_kwargs: dict[str, Any] = {}
+
+        if self.temperature is not None:
+            config_kwargs["temperature"] = self.temperature
+        if self.top_p is not None:
+            config_kwargs["top_p"] = self.top_p
+        if self.max_output_tokens is not None:
+            config_kwargs["max_output_tokens"] = self.max_output_tokens
+
+        # Configure reasoning / thinking tokens
+        if self.reasoning is not None:
+            if isinstance(self.reasoning, dict):
+                budget = self.reasoning.get("budget")
+                thinking_kwargs = {}
+                if budget is not None:
+                    thinking_kwargs["thinking_budget"] = budget
+                config_kwargs["thinking_config"] = types.ThinkingConfig(**thinking_kwargs)
+            elif isinstance(self.reasoning, types.ThinkingConfig):
+                config_kwargs["thinking_config"] = self.reasoning
+
+        if output_format is not None:
+            config_kwargs["response_mime_type"] = "application/json"
+            config_kwargs["response_schema"] = output_format
+
+        config_kwargs.update(overrides)
+        return types.GenerateContentConfig(**config_kwargs)
 
     def get_client(self) -> genai.Client:
-        return genai.Client(**self._get_client_params)
+        return genai.Client(**self._get_client_params())
 
     def _error_boundary(self):
         return normalize_error(
@@ -108,62 +126,79 @@ class ChatGemini(BaseChatModel):
         output_format: type[T] | None = None,
         **kwargs: Any,
     ) -> T | str:
+        async with self._run_middlewares("ainvoke", messages, kwargs) as ctx:
+            async with self._error_boundary():
+                client = self.get_client()
+                config = self._get_config(output_format=output_format, **kwargs)
 
-        client = self.get_client()
-        response = client.interactions.create()
+                response = await client.aio.models.generate_content(
+                    model=self.model,
+                    contents=messages,
+                    config=config,
+                )
+
+                if output_format is not None:
+                    result = output_format.model_validate_json(response.text)
+                    ctx.result = result
+                    return result
+
+                ctx.result = response.text
+                return response.text
 
     async def astream(
-    self,
-    messages: ChatInput,
-    output_format: type[T] | None = None,
-    **kwargs: Any,
-) -> AsyncIterator[str | T]:
+        self,
+        messages: ChatInput,
+        output_format: type[T] | None = None,
+        **kwargs: Any,
+    ) -> AsyncIterator[str | T]:
 
         async with self._run_middlewares("astream", messages, kwargs) as ctx:
             async with self._error_boundary():
                 client = self.get_client()
-                params = self._get_model_params(**kwargs)
-
-                if output_format is not None:
-                    params["text_format"] = output_format
+                config = self._get_config(output_format=output_format, **kwargs)
 
                 chunks: list[str] = []
-                async with client.responses.stream(input=messages, **params) as stream:
-                    thinking = False
-                    async for event in stream:
-                        if event.type == "response.reasoning_summary_text.delta":
-                            if not thinking:
-                                thinking = True
-                                yield "<thinking>\n"
-                            yield event.delta
+                thinking = False
 
-                        elif event.type == "response.output_text.delta":
-                            if thinking:
-                                thinking = False
-                                yield "\n</thinking>\n\n"
-                            chunks.append(event.delta)
-                            yield event.delta
+                async for chunk in await client.aio.models.generate_content_stream(
+                    model=self.model,
+                    contents=messages,
+                    config=config,
+                ):
+                    if chunk.candidates and chunk.candidates[0].content and chunk.candidates[0].content.parts:
+                        for part in chunk.candidates[0].content.parts:
+                            # Wrap thinking stream in <thinking>...</thinking>
+                            if getattr(part, "thought", False) and part.text:
+                                if not thinking:
+                                    thinking = True
+                                    yield "<thinking>\n"
+                                yield part.text
 
-                        elif event.type == "response.refusal.delta":
-                            if thinking:
-                                thinking = False
-                                yield "\n</thinking>\n\n"
-                            yield event.delta
+                            elif part.text and not getattr(part, "thought", False):
+                                if thinking:
+                                    thinking = False
+                                    yield "\n</thinking>\n\n"
+                                chunks.append(part.text)
+                                yield part.text
 
-                    if thinking:
-                        yield "\n</thinking>\n\n"
+                    elif chunk.text:
+                        if thinking:
+                            thinking = False
+                            yield "\n</thinking>\n\n"
+                        chunks.append(chunk.text)
+                        yield chunk.text
 
-                    if output_format is not None:
-                        final_response = await stream.get_final_response()
-                        parsed = getattr(final_response, "output_parsed", None)
-                        if parsed is not None:
-                            ctx.result = parsed
-                            yield parsed
-                            return
+                if thinking:
+                    yield "\n</thinking>\n\n"
 
-                ctx.result = "".join(chunks)
+                full_response = "".join(chunks)
+                if output_format is not None:
+                    parsed = output_format.model_validate_json(full_response)
+                    ctx.result = parsed
+                    yield parsed
+                    return
 
-
+                ctx.result = full_response
 
 
 if __name__ == "__main__":
@@ -176,18 +211,11 @@ if __name__ == "__main__":
     async def main():
         chat_model = ChatGemini(
             model="gemini-3.5-flash",
-            reasoning={"budget": 1024},
+            reasoning={"budget": 2048},
         )
 
-        messages = "explain markov chain in 50 words"
-        final_response = ""
-
-        print("--- STREAMING RESPONSE ---")
+        messages = "How many 'r's are in the word 'strawberry'? Think step by step before answering."
         async for chunk in chat_model.astream(messages):
             print(chunk, end="", flush=True)
-            final_response += chunk
-
-        print("\n\n--- FINAL OUTPUT ---")
-        print(final_response)
 
     asyncio.run(main())

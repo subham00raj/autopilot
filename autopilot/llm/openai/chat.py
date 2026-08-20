@@ -4,6 +4,7 @@ from collections.abc import AsyncIterator
 
 from pydantic import BaseModel
 from openai import (
+    OpenAI,
     APIConnectionError,
     APIStatusError,
     AsyncOpenAI,
@@ -55,7 +56,7 @@ class ChatOpenAI(BaseChatModel):
 
     @property
     def provider(self) -> str:
-        return "openai"
+        return "AsyncOpenAI"
 
     @property
     def name(self) -> str:
@@ -131,7 +132,6 @@ class ChatOpenAI(BaseChatModel):
                     text_format=output_format,
                     **params,
                 )
-
                 ctx.result = response.output_parsed
                 return ctx.result
 
@@ -189,9 +189,9 @@ class ChatOpenAI(BaseChatModel):
 
 if __name__ == "__main__":
     import asyncio
-    from autopilot.middleware.logging import LoggingMiddleware
-    from autopilot.middleware.metrics import MetricsMiddleware
-    from autopilot.middleware.tracing import TracingMiddleware
+    from autopilot.middleware import LoggingMiddleware
+    from autopilot.middleware import MetricsMiddleware
+    from autopilot.middleware import TracingMiddleware
 
 
     class TestResponse(BaseModel):
@@ -219,4 +219,4 @@ if __name__ == "__main__":
             if isinstance(chunk, str):
                 print(chunk, end="", flush=True)
 
-    asyncio.run(main())
+    asyncio.run(main()) 
