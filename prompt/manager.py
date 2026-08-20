@@ -14,7 +14,10 @@ class PromptManager:
     @staticmethod
     def fetch(name: str, type: str = "chat") -> Any:
         """Fetch a prompt from Langfuse by name."""
-        prompt =langfuse.get_prompt(name, type=type)
+        try:
+            prompt = langfuse.get_prompt(name, type=type)
+        except Exception as e:
+            raise RuntimeError(f"Failed to fetch prompt '{name}' from Langfuse: {e}")
         return prompt
 
     def compile(self, name: str, type: str = "chat", **kwargs) -> Any:

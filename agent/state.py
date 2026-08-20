@@ -1,7 +1,12 @@
-from typing import List, Optional
-from pydantic import BaseModel, Field
+from __future__ import annotations
+from dataclasses import dataclass, field
+from typing import Any
+from agent.schema import StepSchema
 
-class AgentState(BaseModel):
-    query: str = Field(..., description="The user's query or goal for the agent.")
-    context: Optional[str] = Field(default=None, description="Optional context for the agent's task.")
-    tool_desc: Optional[str] = Field(default=None, description="Optional description of available tools for the agent.")
+@dataclass
+class AgentState:
+    query: str
+    context: str | None = None
+    task: str | None = field(default = None)
+    steps: list[StepSchema] = field(default_factory = list)
+    tool_results: dict[str | int, Any] = field(default_factory=dict)
