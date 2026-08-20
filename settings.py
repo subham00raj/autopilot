@@ -4,6 +4,9 @@ load_dotenv()
 
 # LLM API keys
 openai_api_key = os.getenv("OPENAI_API_KEY")
+nvidia_api_key = os.getenv("NVIDIA_API_KEY")
+gemini_api_key = os.getenv("GEMINI_API_KEY")
+anthropic_api_key = os.getenv("ANTHROPIC_API_KEY")
 tavily_api_key = os.getenv("TAVILY_API_KEY")
 
 # Langfuse API keys

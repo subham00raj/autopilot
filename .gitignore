@@ -5,6 +5,9 @@ build/
 dist/
 wheels/
 *.egg-info
+.vscode/
+*.json
+*.txt
 
 # Virtual environments
 .venv
