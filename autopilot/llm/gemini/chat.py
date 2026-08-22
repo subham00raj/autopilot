@@ -167,7 +167,6 @@ class ChatGemini(BaseChatModel):
                 ):
                     if chunk.candidates and chunk.candidates[0].content and chunk.candidates[0].content.parts:
                         for part in chunk.candidates[0].content.parts:
-                            # Wrap thinking stream in <thinking>...</thinking>
                             if getattr(part, "thought", False) and part.text:
                                 if not thinking:
                                     thinking = True
@@ -213,7 +212,6 @@ if __name__ == "__main__":
             model="gemini-3.5-flash",
             reasoning={"budget": 2048},
         )
-
         messages = "How many 'r's are in the word 'strawberry'? Think step by step before answering."
         async for chunk in chat_model.astream(messages):
             print(chunk, end="", flush=True)

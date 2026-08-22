@@ -1,5 +1,5 @@
 from typing import Any, Literal, overload
-from llm.trace import langfuse
+from autopilot.middleware.tracing import langfuse
 
 PromptType = Literal["chat", "text"]
 
