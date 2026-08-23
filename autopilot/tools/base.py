@@ -1,14 +1,14 @@
 import inspect
 from typing import Any, Callable
 from pydantic import create_model
-from tools.registry import registry
+from autopilot.tools.registry import registry
 
 def tool(
-        func: Callable | None = None,
-        *,
-        name: str | None = None, 
-        defer_loading: bool = False, 
-        strict: bool = True,
+    func: Callable | None = None,
+    *,
+    name: str | None = None, 
+    defer_loading: bool = False, 
+    strict: bool = True,
     ):
 
     def decorator(func: Callable):
@@ -49,11 +49,6 @@ if __name__ == "__main__":
     def get_weather(city: str) -> str:
         """Get weather for a city."""
         return f"It's always sunny in {city}!"
-
-    @tool
-    def calculator(expr: str):
-        """Evaluates math expression"""
-        return eval(expr)
 
     import pprint
     pprint.pprint(registry.as_list())

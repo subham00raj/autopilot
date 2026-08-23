@@ -1,18 +1,38 @@
 from contextlib import AsyncExitStack, asynccontextmanager
 from collections.abc import AsyncGenerator, AsyncIterator
 from typing import Any, Literal, TypeVar, overload
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from autopilot.middleware.base import BaseMiddleware, MiddlewareContext
 
 T = TypeVar("T", bound=BaseModel)
 
 
+class ToolCall(BaseModel):
+    """A single tool invocation requested by the model."""
+    id: str
+    name: str
+    arguments: dict[str, Any] = Field(default_factory=dict)
+
+
 class Message(BaseModel):
     role: Literal["system", "user", "assistant", "tool"]
-    content: str
+    content: str | None = None
+    tool_calls: list[ToolCall] | None = None
+    """Set on an assistant message that requests tool calls."""
+    tool_call_id: str | None = None
+    """Set on a tool-role message: which tool_call this is a result for."""
+    name: str | None = None
+    """Set on a tool-role message: the name of the tool that produced it."""
 
 
-ChatInput = str | list[Message]
+class ChatResponse(BaseModel):
+    """Unified result of a tool-enabled `ainvoke` call, across all providers."""
+    content: str | None = None
+    tool_calls: list[ToolCall] = Field(default_factory=list)
+    stop_reason: Literal["end_turn", "tool_use", "max_tokens"]
+
+
+ChatInput = str | list[Message] | list[dict[str, Any]]
 
 
 class BaseChatModel:
@@ -21,7 +41,7 @@ class BaseChatModel:
         model: str,
         temperature: float | None = 0.2,
         reasoning: Any | None = None,
-        top_p: float | None = None, 
+        top_p: float | None = None,
         api_key: str | None = None,
         organization: str | None = None,
         project: str | None = None,
@@ -84,11 +104,24 @@ class BaseChatModel:
     def model_name(self) -> str:
         return self.model
 
+    @staticmethod
+    def _validate_tools_and_output_format(
+        tools: list[dict[str, Any]] | None,
+        output_format: Any,
+    ) -> None:
+        if tools and output_format is not None:
+            raise ValueError(
+                "`tools` and `output_format` are mutually exclusive - a tool-calling "
+                "turn returns a ChatResponse, structured output only applies to a "
+                "final, tool-free answer."
+            )
+
     @overload
     async def ainvoke(
         self,
         messages: ChatInput,
         output_format: None = None,
+        tools: None = None,
         **kwargs: Any,
     ) -> str:
         ...
@@ -98,22 +131,43 @@ class BaseChatModel:
         self,
         messages: ChatInput,
         output_format: type[T],
+        tools: None = None,
         **kwargs: Any,
     ) -> T:
+        ...
+
+    @overload
+    async def ainvoke(
+        self,
+        messages: ChatInput,
+        output_format: None = None,
+        *,
+        tools: list[dict[str, Any]],
+        **kwargs: Any,
+    ) -> ChatResponse:
         ...
 
     async def ainvoke(
         self,
         messages: ChatInput,
         output_format: type[T] | None = None,
+        tools: list[dict[str, Any]] | None = None,
         **kwargs: Any,
-    ) -> T | str:
+    ) -> T | str | ChatResponse:
         raise NotImplementedError
 
     async def astream(
         self,
         messages: ChatInput,
         output_format: type[T] | None = None,
+        tools: list[dict[str, Any]] | None = None,
         **kwargs: Any,
-    ) -> AsyncIterator[str]:
+    ) -> AsyncIterator[str | T | ChatResponse]:
+        """
+        Streams text chunks as they arrive. When `tools` is set, the final
+        yielded item is a `ChatResponse` (mirrors the `output_format` final-item
+        convention) carrying any tool calls the model requested - everything
+        yielded before that is incremental text.
+        """
         raise NotImplementedError
+        yield

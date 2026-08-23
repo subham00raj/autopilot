@@ -44,16 +44,20 @@ ObservationType = Union[
 
 class TracingMiddleware(BaseMiddleware):
 
+    def __init__(self, as_type: ObservationType = "generation"):
+        self.as_type = as_type
+
     async def on_start(self, ctx: MiddlewareContext) -> None:
         observation = langfuse.start_observation(
             name=ctx.provider,
-            as_type='generation',
+            as_type=self.as_type,
             input=ctx.messages,
             model=ctx.model,
             metadata={
                 "provider": ctx.provider,
                 "method": ctx.method,
             },
+
         )
         ctx.state["observation"] = observation
 

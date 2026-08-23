@@ -15,3 +15,8 @@ wheels/
 # Environment
 .env
 logs/
+
+# Local memory store
+*.db
+*.db-wal
+*.db-shm

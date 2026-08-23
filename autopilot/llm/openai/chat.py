@@ -1,3 +1,4 @@
+import json
 import settings
 from typing import Any, TypeVar, overload
 from collections.abc import AsyncIterator
@@ -14,7 +15,7 @@ from openai import (
 from openai.types.shared.chat_model import ChatModel
 from openai.types.shared_params.reasoning import Reasoning
 
-from autopilot.llm.base import BaseChatModel, ChatInput
+from autopilot.llm.base import BaseChatModel, ChatInput, ChatResponse, Message, ToolCall
 from autopilot.llm.error import normalize_error
 from autopilot.middleware.base import BaseMiddleware
 
@@ -94,11 +95,62 @@ class ChatOpenAI(BaseChatModel):
             status_exc=APIStatusError,
         )
 
+    @staticmethod
+    def _to_openai_tools(tools: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """
+        Responses API function tools are flat: {type, name, description, parameters}.
+        `strict` mode is intentionally not forwarded - it requires every property to
+        be listed as required, which conflicts with tools that have optional/defaulted
+        parameters (the common case for `@tool`-decorated functions).
+        """
+        return [
+            {
+                "type": "function",
+                "name": meta["name"],
+                "description": meta.get("description", ""),
+                "parameters": meta.get("parameters", {}),
+            }
+            for meta in tools
+        ]
+
+    @staticmethod
+    def _normalize_input(messages: ChatInput) -> list[dict[str, Any]]:
+        """Flatten our unified Message list (or plain dict/str input) into Responses API items."""
+        if isinstance(messages, str):
+            return [{"role": "user", "content": messages}]
+
+        items: list[dict[str, Any]] = []
+        for message in messages:
+            if isinstance(message, Message):
+                if message.role == "tool":
+                    items.append({
+                        "type": "function_call_output",
+                        "call_id": message.tool_call_id,
+                        "output": message.content or "",
+                    })
+                    continue
+                if message.tool_calls:
+                    if message.content:
+                        items.append({"role": "assistant", "content": message.content})
+                    for call in message.tool_calls:
+                        items.append({
+                            "type": "function_call",
+                            "call_id": call.id,
+                            "name": call.name,
+                            "arguments": json.dumps(call.arguments),
+                        })
+                    continue
+                items.append({"role": message.role, "content": message.content or ""})
+            else:
+                items.append(dict(message))
+        return items
+
     @overload
     async def ainvoke(
         self,
         messages: ChatInput,
         output_format: None = None,
+        tools: None = None,
         **kwargs: Any,
     ) -> str: ...
 
@@ -107,28 +159,72 @@ class ChatOpenAI(BaseChatModel):
         self,
         messages: ChatInput,
         output_format: type[T],
+        tools: None = None,
         **kwargs: Any,
     ) -> T: ...
+
+    @overload
+    async def ainvoke(
+        self,
+        messages: ChatInput,
+        output_format: None = None,
+        *,
+        tools: list[dict[str, Any]],
+        **kwargs: Any,
+    ) -> ChatResponse: ...
 
     async def ainvoke(
         self,
         messages: ChatInput,
         output_format: type[T] | None = None,
+        tools: list[dict[str, Any]] | None = None,
         **kwargs: Any,
-    ) -> T | str:
+    ) -> T | str | ChatResponse:
+        self._validate_tools_and_output_format(tools, output_format)
 
         async with self._run_middlewares("ainvoke", messages, kwargs) as ctx:
             async with self._error_boundary():
                 client = self.get_client()
                 params = self._get_model_params(**kwargs)
+                input_items = self._normalize_input(ctx.messages)
+
+                if tools is not None:
+                    response = await client.responses.create(
+                        input=input_items,
+                        tools=self._to_openai_tools(tools),
+                        **params,
+                    )
+                    tool_calls = [
+                        ToolCall(
+                            id=item.call_id,
+                            name=item.name,
+                            arguments=json.loads(item.arguments or "{}"),
+                        )
+                        for item in response.output
+                        if getattr(item, "type", None) == "function_call"
+                    ]
+                    incomplete = getattr(response, "incomplete_details", None)
+                    if incomplete is not None and getattr(incomplete, "reason", None) == "max_output_tokens":
+                        stop_reason = "max_tokens"
+                    elif tool_calls:
+                        stop_reason = "tool_use"
+                    else:
+                        stop_reason = "end_turn"
+
+                    ctx.result = ChatResponse(
+                        content=response.output_text or None,
+                        tool_calls=tool_calls,
+                        stop_reason=stop_reason,
+                    )
+                    return ctx.result
 
                 if output_format is None:
-                    response = await client.responses.create(input=messages, **params)
+                    response = await client.responses.create(input=input_items, **params)
                     ctx.result = response.output_text
                     return ctx.result
 
                 response = await client.responses.parse(
-                    input=messages,
+                    input=input_items,
                     text_format=output_format,
                     **params,
                 )
@@ -139,19 +235,24 @@ class ChatOpenAI(BaseChatModel):
         self,
         messages: ChatInput,
         output_format: type[T] | None = None,
+        tools: list[dict[str, Any]] | None = None,
         **kwargs: Any,
-    ) -> AsyncIterator[str | T]:
+    ) -> AsyncIterator[str | T | ChatResponse]:
+        self._validate_tools_and_output_format(tools, output_format)
 
         async with self._run_middlewares("astream", messages, kwargs) as ctx:
             async with self._error_boundary():
                 client = self.get_client()
                 params = self._get_model_params(**kwargs)
+                input_items = self._normalize_input(ctx.messages)
 
                 if output_format is not None:
                     params["text_format"] = output_format
+                if tools is not None:
+                    params["tools"] = self._to_openai_tools(tools)
 
                 chunks: list[str] = []
-                async with client.responses.stream(input=messages, **params) as stream:
+                async with client.responses.stream(input=input_items, **params) as stream:
                     thinking = False
                     async for event in stream:
                         if event.type == "response.reasoning_summary_text.delta":
@@ -176,8 +277,35 @@ class ChatOpenAI(BaseChatModel):
                     if thinking:
                         yield "\n</thinking>\n\n"
 
+                    final_response = await stream.get_final_response()
+
+                    if tools is not None:
+                        tool_calls = [
+                            ToolCall(
+                                id=item.call_id,
+                                name=item.name,
+                                arguments=json.loads(item.arguments or "{}"),
+                            )
+                            for item in final_response.output
+                            if getattr(item, "type", None) == "function_call"
+                        ]
+                        incomplete = getattr(final_response, "incomplete_details", None)
+                        if incomplete is not None and getattr(incomplete, "reason", None) == "max_output_tokens":
+                            stop_reason = "max_tokens"
+                        elif tool_calls:
+                            stop_reason = "tool_use"
+                        else:
+                            stop_reason = "end_turn"
+
+                        ctx.result = ChatResponse(
+                            content="".join(chunks) or None,
+                            tool_calls=tool_calls,
+                            stop_reason=stop_reason,
+                        )
+                        yield ctx.result
+                        return
+
                     if output_format is not None:
-                        final_response = await stream.get_final_response()
                         parsed = getattr(final_response, "output_parsed", None)
                         if parsed is not None:
                             ctx.result = parsed

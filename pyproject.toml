@@ -20,4 +20,5 @@ dependencies = [
     "playwright-stealth>=2.0.3",
     "pydantic>=2.13.4",
     "python-dotenv>=1.2.2",
+    "rank-bm25>=0.2.2",
 ]

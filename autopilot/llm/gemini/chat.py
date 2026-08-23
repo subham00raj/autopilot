@@ -6,7 +6,7 @@ from pydantic import BaseModel
 from google import genai
 from google.genai import types
 
-from autopilot.llm.base import BaseChatModel, ChatInput, Message
+from autopilot.llm.base import BaseChatModel, ChatInput, ChatResponse, Message, ToolCall
 from autopilot.llm.error import normalize_error
 from autopilot.middleware.base import BaseMiddleware
 
@@ -65,7 +65,69 @@ class ChatGemini(BaseChatModel):
         }
         return {key: value for key, value in params.items() if value is not None}
 
-    def _get_config(self, output_format: type[T] | None = None, **overrides: Any) -> types.GenerateContentConfig:
+    @staticmethod
+    def _normalize_contents(messages: ChatInput) -> tuple[list[dict[str, Any]], str | None]:
+        """Returns (contents, system_instruction) - Gemini takes system text out of band."""
+        if isinstance(messages, str):
+            return [{"role": "user", "parts": [{"text": messages}]}], None
+
+        system_parts: list[str] = []
+        contents: list[dict[str, Any]] = []
+        for message in messages:
+            if isinstance(message, Message):
+                if message.role == "system":
+                    if message.content:
+                        system_parts.append(message.content)
+                    continue
+                if message.role == "tool":
+                    contents.append({
+                        "role": "user",
+                        "parts": [{
+                            "function_response": {
+                                "name": message.name or "",
+                                "response": {"output": message.content or ""},
+                            }
+                        }],
+                    })
+                    continue
+                if message.tool_calls:
+                    parts: list[dict[str, Any]] = []
+                    if message.content:
+                        parts.append({"text": message.content})
+                    for call in message.tool_calls:
+                        parts.append({"function_call": {"name": call.name, "args": call.arguments}})
+                    contents.append({"role": "model", "parts": parts})
+                    continue
+                role = "model" if message.role == "assistant" else "user"
+                contents.append({"role": role, "parts": [{"text": message.content or ""}]})
+            else:
+                role = message.get("role", "user")
+                if role == "system":
+                    system_parts.append(str(message.get("content", "")))
+                    continue
+                role = "model" if role == "assistant" else "user"
+                contents.append({"role": role, "parts": [{"text": message.get("content", "")}]})
+        return contents, ("\n".join(system_parts) if system_parts else None)
+
+    @staticmethod
+    def _to_gemini_tools(tools: list[dict[str, Any]]) -> list[types.Tool]:
+        declarations = [
+            types.FunctionDeclaration(
+                name=meta["name"],
+                description=meta.get("description", ""),
+                parameters=meta.get("parameters", {}),
+            )
+            for meta in tools
+        ]
+        return [types.Tool(function_declarations=declarations)]
+
+    def _get_config(
+        self,
+        output_format: type[T] | None = None,
+        system_instruction: str | None = None,
+        tools: list[types.Tool] | None = None,
+        **overrides: Any,
+    ) -> types.GenerateContentConfig:
         config_kwargs: dict[str, Any] = {}
 
         if self.temperature is not None:
@@ -74,6 +136,10 @@ class ChatGemini(BaseChatModel):
             config_kwargs["top_p"] = self.top_p
         if self.max_output_tokens is not None:
             config_kwargs["max_output_tokens"] = self.max_output_tokens
+        if system_instruction is not None:
+            config_kwargs["system_instruction"] = system_instruction
+        if tools is not None:
+            config_kwargs["tools"] = tools
 
         # Configure reasoning / thinking tokens
         if self.reasoning is not None:
@@ -109,6 +175,7 @@ class ChatGemini(BaseChatModel):
         self,
         messages: ChatInput,
         output_format: None = None,
+        tools: None = None,
         **kwargs: Any,
     ) -> str: ...
 
@@ -117,25 +184,80 @@ class ChatGemini(BaseChatModel):
         self,
         messages: ChatInput,
         output_format: type[T],
+        tools: None = None,
         **kwargs: Any,
     ) -> T: ...
+
+    @overload
+    async def ainvoke(
+        self,
+        messages: ChatInput,
+        output_format: None = None,
+        *,
+        tools: list[dict[str, Any]],
+        **kwargs: Any,
+    ) -> ChatResponse: ...
 
     async def ainvoke(
         self,
         messages: ChatInput,
         output_format: type[T] | None = None,
+        tools: list[dict[str, Any]] | None = None,
         **kwargs: Any,
-    ) -> T | str:
+    ) -> T | str | ChatResponse:
+        self._validate_tools_and_output_format(tools, output_format)
+
         async with self._run_middlewares("ainvoke", messages, kwargs) as ctx:
             async with self._error_boundary():
                 client = self.get_client()
-                config = self._get_config(output_format=output_format, **kwargs)
+                contents, system_instruction = self._normalize_contents(ctx.messages)
+                gemini_tools = self._to_gemini_tools(tools) if tools is not None else None
+                config = self._get_config(
+                    output_format=output_format,
+                    system_instruction=system_instruction,
+                    tools=gemini_tools,
+                    **kwargs,
+                )
 
                 response = await client.aio.models.generate_content(
                     model=self.model,
-                    contents=messages,
+                    contents=contents,
                     config=config,
                 )
+
+                if tools is not None:
+                    parts = []
+                    candidates = getattr(response, "candidates", None) or []
+                    if candidates and candidates[0].content and candidates[0].content.parts:
+                        parts = candidates[0].content.parts
+
+                    tool_calls = []
+                    text_chunks = []
+                    for i, part in enumerate(parts):
+                        function_call = getattr(part, "function_call", None)
+                        if function_call is not None:
+                            tool_calls.append(ToolCall(
+                                id=f"call_{i}",
+                                name=function_call.name,
+                                arguments=dict(function_call.args or {}),
+                            ))
+                        elif getattr(part, "text", None):
+                            text_chunks.append(part.text)
+
+                    finish_reason = getattr(candidates[0], "finish_reason", None) if candidates else None
+                    if tool_calls:
+                        stop_reason = "tool_use"
+                    elif str(finish_reason) == "MAX_TOKENS":
+                        stop_reason = "max_tokens"
+                    else:
+                        stop_reason = "end_turn"
+
+                    ctx.result = ChatResponse(
+                        content="".join(text_chunks) or None,
+                        tool_calls=tool_calls,
+                        stop_reason=stop_reason,
+                    )
+                    return ctx.result
 
                 if output_format is not None:
                     result = output_format.model_validate_json(response.text)
@@ -149,25 +271,47 @@ class ChatGemini(BaseChatModel):
         self,
         messages: ChatInput,
         output_format: type[T] | None = None,
+        tools: list[dict[str, Any]] | None = None,
         **kwargs: Any,
-    ) -> AsyncIterator[str | T]:
+    ) -> AsyncIterator[str | T | ChatResponse]:
+        self._validate_tools_and_output_format(tools, output_format)
 
         async with self._run_middlewares("astream", messages, kwargs) as ctx:
             async with self._error_boundary():
                 client = self.get_client()
-                config = self._get_config(output_format=output_format, **kwargs)
+                contents, system_instruction = self._normalize_contents(ctx.messages)
+                gemini_tools = self._to_gemini_tools(tools) if tools is not None else None
+                config = self._get_config(
+                    output_format=output_format,
+                    system_instruction=system_instruction,
+                    tools=gemini_tools,
+                    **kwargs,
+                )
 
                 chunks: list[str] = []
+                tool_calls: list[ToolCall] = []
+                finish_reason = None
                 thinking = False
 
                 async for chunk in await client.aio.models.generate_content_stream(
                     model=self.model,
-                    contents=messages,
+                    contents=contents,
                     config=config,
                 ):
-                    if chunk.candidates and chunk.candidates[0].content and chunk.candidates[0].content.parts:
-                        for part in chunk.candidates[0].content.parts:
-                            if getattr(part, "thought", False) and part.text:
+                    candidates = getattr(chunk, "candidates", None) or []
+                    if candidates:
+                        finish_reason = getattr(candidates[0], "finish_reason", finish_reason)
+
+                    if candidates and candidates[0].content and candidates[0].content.parts:
+                        for part in candidates[0].content.parts:
+                            function_call = getattr(part, "function_call", None)
+                            if function_call is not None:
+                                tool_calls.append(ToolCall(
+                                    id=f"call_{len(tool_calls)}",
+                                    name=function_call.name,
+                                    arguments=dict(function_call.args or {}),
+                                ))
+                            elif getattr(part, "thought", False) and part.text:
                                 if not thinking:
                                     thinking = True
                                     yield "<thinking>\n"
@@ -189,6 +333,21 @@ class ChatGemini(BaseChatModel):
 
                 if thinking:
                     yield "\n</thinking>\n\n"
+
+                if tools is not None:
+                    if tool_calls:
+                        stop_reason = "tool_use"
+                    elif str(finish_reason) == "MAX_TOKENS":
+                        stop_reason = "max_tokens"
+                    else:
+                        stop_reason = "end_turn"
+                    ctx.result = ChatResponse(
+                        content="".join(chunks) or None,
+                        tool_calls=tool_calls,
+                        stop_reason=stop_reason,
+                    )
+                    yield ctx.result
+                    return
 
                 full_response = "".join(chunks)
                 if output_format is not None:

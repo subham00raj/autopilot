@@ -1,3 +1,4 @@
+import json
 import settings
 from typing import Any, TypeVar, overload
 from collections.abc import AsyncIterator
@@ -5,7 +6,7 @@ from collections.abc import AsyncIterator
 from openai import APIConnectionError, APIStatusError, AsyncOpenAI, RateLimitError
 from pydantic import BaseModel
 
-from autopilot.llm.base import BaseChatModel
+from autopilot.llm.base import BaseChatModel, ChatResponse, Message, ToolCall
 from autopilot.llm.error import normalize_error
 from autopilot.middleware.base import BaseMiddleware
 
@@ -83,16 +84,59 @@ class ChatNVIDIA(BaseChatModel):
         params.update(overrides)
         return params
 
-    def _normalize_messages(self, messages: list[dict[str, Any]] | str) -> list[dict[str, Any]]:
+    def _normalize_messages(self, messages: list[dict[str, Any]] | list[Message] | str) -> list[dict[str, Any]]:
         if isinstance(messages, str):
             return [{"role": "user", "content": messages}]
-        return messages
+
+        normalized: list[dict[str, Any]] = []
+        for message in messages:
+            if isinstance(message, Message):
+                if message.role == "tool":
+                    normalized.append({
+                        "role": "tool",
+                        "tool_call_id": message.tool_call_id,
+                        "content": message.content or "",
+                    })
+                    continue
+                if message.tool_calls:
+                    normalized.append({
+                        "role": "assistant",
+                        "content": message.content,
+                        "tool_calls": [
+                            {
+                                "id": call.id,
+                                "type": "function",
+                                "function": {"name": call.name, "arguments": json.dumps(call.arguments)},
+                            }
+                            for call in message.tool_calls
+                        ],
+                    })
+                    continue
+                normalized.append({"role": message.role, "content": message.content or ""})
+            else:
+                normalized.append(dict(message))
+        return normalized
+
+    @staticmethod
+    def _to_nvidia_tools(tools: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        return [
+            {
+                "type": "function",
+                "function": {
+                    "name": meta["name"],
+                    "description": meta.get("description", ""),
+                    "parameters": meta.get("parameters", {}),
+                },
+            }
+            for meta in tools
+        ]
 
     @overload
     async def ainvoke(
         self,
         messages: list[dict[str, Any]] | str,
         output_format: None = None,
+        tools: None = None,
         **kwargs: Any,
     ) -> str: ...
 
@@ -101,21 +145,66 @@ class ChatNVIDIA(BaseChatModel):
         self,
         messages: list[dict[str, Any]] | str,
         output_format: type[T],
+        tools: None = None,
         **kwargs: Any,
     ) -> T: ...
+
+    @overload
+    async def ainvoke(
+        self,
+        messages: list[dict[str, Any]] | str,
+        output_format: None = None,
+        *,
+        tools: list[dict[str, Any]],
+        **kwargs: Any,
+    ) -> ChatResponse: ...
 
     async def ainvoke(
         self,
         messages: list[dict[str, Any]] | str,
         output_format: type[T] | None = None,
+        tools: list[dict[str, Any]] | None = None,
         **kwargs: Any,
-    ) -> T | str:
+    ) -> T | str | ChatResponse:
+        self._validate_tools_and_output_format(tools, output_format)
 
         async with self._run_middlewares("ainvoke", messages, kwargs) as ctx:
             async with self._error_boundary():
                 client = self.get_client()
                 params = self._get_chat_params(**kwargs)
-                payload_messages = self._normalize_messages(messages)
+                payload_messages = self._normalize_messages(ctx.messages)
+
+                if tools is not None:
+                    response = await client.chat.completions.create(
+                        model=self.model,
+                        messages=payload_messages,
+                        tools=self._to_nvidia_tools(tools),
+                        **params,
+                    )
+                    message = response.choices[0].message
+                    raw_tool_calls = getattr(message, "tool_calls", None) or []
+                    tool_calls = [
+                        ToolCall(
+                            id=call.id,
+                            name=call.function.name,
+                            arguments=json.loads(call.function.arguments or "{}"),
+                        )
+                        for call in raw_tool_calls
+                    ]
+                    finish_reason = response.choices[0].finish_reason
+                    if tool_calls:
+                        stop_reason = "tool_use"
+                    elif finish_reason == "length":
+                        stop_reason = "max_tokens"
+                    else:
+                        stop_reason = "end_turn"
+
+                    ctx.result = ChatResponse(
+                        content=message.content,
+                        tool_calls=tool_calls,
+                        stop_reason=stop_reason,
+                    )
+                    return ctx.result
 
                 if output_format is None:
                     response = await client.chat.completions.create(
@@ -140,16 +229,26 @@ class ChatNVIDIA(BaseChatModel):
         self,
         messages: list[dict[str, Any]] | str,
         output_format: type[T] | None = None,
+        tools: list[dict[str, Any]] | None = None,
         **kwargs: Any,
-    ) -> AsyncIterator[str]:
+    ) -> AsyncIterator[str | ChatResponse]:
+        self._validate_tools_and_output_format(tools, output_format)
 
         async with self._run_middlewares("astream", messages, kwargs) as ctx:
             async with self._error_boundary():
                 client = self.get_client()
                 params = self._get_chat_params(**kwargs)
-                payload_messages = self._normalize_messages(messages)
+                payload_messages = self._normalize_messages(ctx.messages)
 
-                if output_format is None:
+                if tools is not None:
+                    stream = await client.chat.completions.create(
+                        model=self.model,
+                        messages=payload_messages,
+                        tools=self._to_nvidia_tools(tools),
+                        stream=True,
+                        **params,
+                    )
+                elif output_format is None:
                     stream = await client.chat.completions.create(
                         model=self.model,
                         messages=payload_messages,
@@ -166,12 +265,28 @@ class ChatNVIDIA(BaseChatModel):
                     )
 
                 chunks: list[str] = []
+                pending_tool_calls: dict[int, dict[str, Any]] = {}
+                finish_reason = None
                 thinking = False
                 async for chunk in stream:
                     if not chunk.choices:
                         continue
 
+                    if chunk.choices[0].finish_reason:
+                        finish_reason = chunk.choices[0].finish_reason
+
                     delta = chunk.choices[0].delta
+                    for tc_delta in getattr(delta, "tool_calls", None) or []:
+                        entry = pending_tool_calls.setdefault(
+                            tc_delta.index, {"id": None, "name": None, "arguments": ""}
+                        )
+                        if tc_delta.id:
+                            entry["id"] = tc_delta.id
+                        if tc_delta.function and tc_delta.function.name:
+                            entry["name"] = tc_delta.function.name
+                        if tc_delta.function and tc_delta.function.arguments:
+                            entry["arguments"] += tc_delta.function.arguments
+
                     reasoning = getattr(delta, "reasoning_content", None)
                     if reasoning:
                         if not thinking:
@@ -189,6 +304,29 @@ class ChatNVIDIA(BaseChatModel):
 
                 if thinking:
                     yield "\n</thinking>\n\n"
+
+                if tools is not None:
+                    tool_calls = [
+                        ToolCall(
+                            id=entry["id"] or f"call_{index}",
+                            name=entry["name"] or "",
+                            arguments=json.loads(entry["arguments"] or "{}"),
+                        )
+                        for index, entry in sorted(pending_tool_calls.items())
+                    ]
+                    if tool_calls:
+                        stop_reason = "tool_use"
+                    elif finish_reason == "length":
+                        stop_reason = "max_tokens"
+                    else:
+                        stop_reason = "end_turn"
+                    ctx.result = ChatResponse(
+                        content="".join(chunks) or None,
+                        tool_calls=tool_calls,
+                        stop_reason=stop_reason,
+                    )
+                    yield ctx.result
+                    return
 
                 ctx.result = "".join(chunks)
 
