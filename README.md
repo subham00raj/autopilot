@@ -34,6 +34,52 @@ Inside a conversation, `/model PROVIDER MODEL [BASE_URL]` switches models while
 retaining history. `/new` starts a conversation; `/exit` exits. One-shot prompts:
 `autopilot chat "Say hello"`. `python -m autopilot` is also supported.
 
+## Web workspace
+
+```bash
+npm install --prefix autopilot/ui
+npm run build --prefix autopilot/ui
+autopilot serve --workspace /path/to/project
+```
+
+Open the URL printed by `serve`. It includes a random access token in the fragment;
+the UI removes the fragment immediately and keeps the token in session storage.
+A bare URL shows a token entry form. The server binds only to `127.0.0.1`, defaults to
+port **8765**, and chooses the next free port if needed. Keep this terminal running.
+Provider keys remain on the server and are read from your environment. A running model
+server or configured hosted provider is required for actual responses.
+
+The workspace includes streaming Markdown, highlighted/copyable code, collapsible
+thinking and tool calls, exact command/diff approvals, cancellation, model connection
+controls, conversation search, JSON export and persistent light/dark themes. Editing
+or regenerating creates a branch; the branch selector restores earlier histories.
+Switching chats or refreshing reconnects to a running response, including a pending
+approval. Closing a tab does not stop a run; use Stop to cancel it. Provider connection
+changes apply to subsequent requests; persistent provider/permission settings arrive
+in milestone 10. Permissions remain controlled by server configuration.
+
+For frontend development, run `autopilot serve --port 8765` and
+`npm run dev --prefix autopilot/ui` in another terminal. Vite proxies `/api` to that
+backend; open its printed loopback URL and enter the backend token. The production
+build is served by FastAPI and included in Python packages built after the UI build.
+All frontend assets are local; no CDN fonts, remote images or analytics are loaded.
+Raw HTML in Markdown is disabled and the server applies a restrictive CSP.
+
+Browser verification uses a **test-only deterministic provider** and never needs an API
+key or installed model:
+
+```bash
+# After installing the Python dev dependencies and frontend packages:
+cd autopilot/ui
+npx playwright install chromium
+npm test
+npm run format:check
+```
+
+Playwright starts a fixture backend on `127.0.0.1:8876`. Desktop/mobile screenshots
+and failure traces are written to `autopilot/ui/test-results/` and are not committed.
+`PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` can point to an existing Chromium installation.
+
 ## Configuration and privacy
 
 Copy [examples/config.toml](examples/config.toml) to `~/.autopilot/config.toml` or
@@ -52,7 +98,7 @@ Unknown model capabilities are conservative. Set `native_tools = true` only when
 model supports them. The provider layer offers a validated XML-wrapped JSON fallback
 for other models. The CLI executes tool calls through the permission engine.
 
-## Current status: milestone 2
+## Current status: milestone 3
 
 Working: typed events and messages, Ollama/OpenAI-compatible/Anthropic HTTP streams,
 native tool-call normalization, capability-aware fallback, retry before first event,
@@ -64,8 +110,12 @@ Also working: the iterative tool loop, file tools, bash with persistent cwd and 
 background jobs, approvals, permission rules, redacted JSONL audit, token/cost budgets,
 parallel reads and subprocess cancellation.
 
-Not implemented yet: server/UI, compaction, uploads, RAG, artifacts, MCP, skills and subagents.
-No UI build exists until milestone 3. Existing SDK agent functionality is retained,
+Also working: the authenticated local FastAPI server and responsive React UI with SSE,
+Markdown/code rendering, thinking blocks, tool cards, approvals, stop, export, model
+switching, search by conversation title, dark/light themes and edit/regenerate branches.
+The transcript is virtualized and tested with 520 messages.
+
+Not implemented yet: context compaction, uploads, RAG, artifacts, MCP, skills and subagents. Existing SDK agent functionality is retained,
 but is not a substitute for the planned permission-controlled runtime.
 
 ## Tools and approvals
@@ -117,8 +167,8 @@ persists cancelled tool results so the conversation remains resumable.
 
 ```bash
 uv sync --group dev
-uv run pytest tests/test_autopilot_milestone1.py tests/test_autopilot_milestone2.py --cov=autopilot.core --cov=autopilot.tools --cov=autopilot.sandbox --cov-fail-under=80
-uv run ruff check autopilot/core autopilot/providers autopilot/cli autopilot/tools autopilot/sandbox autopilot/settings.py autopilot/memory/store.py
+uv run pytest tests/test_autopilot_milestone1.py tests/test_autopilot_milestone2.py tests/test_autopilot_milestone3.py --cov=autopilot.core --cov=autopilot.tools --cov=autopilot.sandbox --cov-fail-under=80
+uv run ruff check autopilot/core autopilot/providers autopilot/cli autopilot/tools autopilot/sandbox autopilot/server autopilot/settings.py autopilot/memory/store.py
 uv run mypy
 ```
 

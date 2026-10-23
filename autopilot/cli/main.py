@@ -187,5 +187,45 @@ def export(session: str, database: Path | None = typer.Option(None), format: str
         store.close()
 
 
+@app.command()
+def serve(
+    port: int = typer.Option(8765, min=1024, max=65535),
+    workspace: Path | None = typer.Option(None),
+    database: Path | None = typer.Option(None),
+    provider: str | None = typer.Option(None),
+    model: str | None = typer.Option(None),
+    base_url: str | None = typer.Option(None),
+) -> None:
+    """Serve the authenticated web UI on 127.0.0.1."""
+    import socket
+
+    import uvicorn
+
+    from autopilot.server.app import create_app
+
+    config = load_config(
+        workspace, database=database, provider=provider, model=model, base_url=base_url
+    )
+    app_instance = create_app(config)
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    for candidate in range(port, min(port + 20, 65536)):
+        try:
+            sock.bind(("127.0.0.1", candidate))
+            break
+        except OSError:
+            continue
+    else:
+        sock.close()
+        raise typer.BadParameter("No available local port in the requested range")
+    actual_port = sock.getsockname()[1]
+    typer.echo(f"Autopilot: http://127.0.0.1:{actual_port}/#token={app_instance.state.token}")
+    try:
+        uvicorn.Server(
+            uvicorn.Config(app_instance, host="127.0.0.1", port=actual_port, access_log=False)
+        ).run(sockets=[sock])
+    finally:
+        sock.close()
+
+
 if __name__ == "__main__":
     app()

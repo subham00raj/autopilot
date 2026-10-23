@@ -105,5 +105,37 @@ class ConversationStore:
             )
         ]
 
+    def select_head(self, session_id: str, head_id: str | None) -> None:
+        self.head(session_id)
+        if head_id is not None:
+            self.history(session_id, head_id)
+        with self.db:
+            self.db.execute("UPDATE sessions SET head_id=? WHERE id=?", (head_id, session_id))
+
+    def rename(self, session_id: str, title: str) -> None:
+        self.head(session_id)
+        with self.db:
+            self.db.execute("UPDATE sessions SET title=? WHERE id=?", (title, session_id))
+
+    def branches(self, session_id: str) -> list[Message]:
+        self.head(session_id)
+        return [
+            Message.model_validate_json(row[0])
+            for row in self.db.execute(
+                "SELECT m.body FROM messages m WHERE m.session_id=? AND NOT EXISTS "
+                "(SELECT 1 FROM messages child WHERE child.parent_id=m.id) ORDER BY m.rowid",
+                (session_id,),
+            )
+        ]
+
+    def run_events(self, session_id: str, run_id: str, after: int = 0) -> list[EventEnvelope]:
+        return [
+            EventEnvelope.model_validate_json(row[0])
+            for row in self.db.execute(
+                "SELECT body FROM events WHERE session_id=? AND run_id=? AND sequence>? ORDER BY sequence",
+                (session_id, run_id, after),
+            )
+        ]
+
     def close(self) -> None:
         self.db.close()

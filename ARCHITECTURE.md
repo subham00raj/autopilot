@@ -16,7 +16,8 @@ lives under `autopilot/`; the earlier separate LocalHarness package was removed.
 - `settings.py`: layered local configuration, separate from legacy SDK environment configuration.
 
 `sandbox/` provides the local process runner and a child-only resource setup program.
-Later milestones add `server/`, Docker execution, `mcp/`, `skills/` and `ui/`.
+`server/` exposes the authenticated API and serves the React application in `ui/dist`.
+Later milestones add Docker execution, `mcp/` and `skills/`.
 
 ## Sequence
 
@@ -108,3 +109,34 @@ cost budgets use reported costs or user-configured per-million-token rates. Neit
 requires hardcoded provider pricing. Persistence redacts known secrets. Detected
 instruction-like tool output marks the runtime as unable to mutate further; it does not
 change the configured permission policy.
+
+## Milestone 3 server and UI
+
+`Sessions` owns the SQLite store, per-session tool runtimes and independent asyncio run
+tasks. One response may run per conversation; different conversations may run in parallel.
+The core accepts an optional run ID so the API can return it before the first event.
+Tool approvals await futures owned by the server, resolved only by authenticated POSTs.
+Disconnecting an SSE reader does not cancel the task. The stop endpoint cancels it and
+awaits core cleanup before returning. Shutdown cancels active tasks and closes runtimes.
+
+SSE reads persisted ordered envelopes, supports `Last-Event-ID` and an `after` cursor,
+and wakes all waiting readers without sharing mutable consumer cursors. The React
+client authenticates streaming fetches, deduplicates event IDs and reconnects from its
+cursor. Refresh restores messages, traces, active runs and pending approvals.
+Edit/regenerate changes the active branch head and starts a new user/assistant branch;
+old leaf heads remain selectable. Branch edits are rejected during active runs.
+
+The server's random token lives only in memory and the browser's session storage. Its
+initial URL uses a fragment, never a query parameter or access log. Origin and Host
+checks prevent foreign-page access and DNS rebinding; no CORS wildcard is installed.
+Only bundled static assets are public; every API route requires bearer authentication.
+CSP forbids remote assets, scripts, frames and network connections. Provider URLs are
+explicit authenticated user selections and provider keys never leave the backend.
+
+The React UI uses a virtualized, measured message list with overscan. Markdown rendering
+skips raw HTML and remote images; code highlighting escapes source. Lucide supplies
+icons, Tailwind supplies the styling toolchain, and all type/layout assets are local.
+The npm build performs TypeScript checking and creates the bundle served by FastAPI.
+Playwright drives a real browser against a test-only provider and covers streaming,
+approvals, subprocess cancellation, reconnect, branches, model selection, export,
+token authentication, 520-message virtualization and desktop/mobile layouts.

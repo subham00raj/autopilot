@@ -37,6 +37,7 @@ build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]
 include = ["autopilot*"]
+exclude = ["autopilot.ui*"]
 
 [dependency-groups]
 dev = [
@@ -62,7 +63,7 @@ select = ["E4", "E7", "E9", "F", "I"]
 [tool.mypy]
 python_version = "3.14"
 strict = true
-files = ["autopilot/core", "autopilot/providers", "autopilot/cli", "autopilot/settings.py", "autopilot/memory/store.py", "autopilot/tools", "autopilot/sandbox"]
+files = ["autopilot/core", "autopilot/providers", "autopilot/cli", "autopilot/settings.py", "autopilot/memory/store.py", "autopilot/tools", "autopilot/sandbox", "autopilot/server"]
 
 [[tool.mypy.overrides]]
 module = "tiktoken"
@@ -72,3 +73,6 @@ ignore_missing_imports = true
 [[tool.mypy.overrides]]
 module = ["autopilot.agent.*", "autopilot.llm.*", "autopilot.middleware.*", "autopilot.logger", "autopilot.memory.base", "autopilot.memory.memory"]
 follow_imports = "silent"
+
+[tool.setuptools.package-data]
+autopilot = ["ui/dist/**/*", "ui/dist/*"]

@@ -52,13 +52,15 @@ async def chat_turn(
     token_budget: int | None = None,
     cost_budget_usd: float | None = None,
     cost_rates: tuple[float, float] | None = None,
+    run_id: str | None = None,
 ) -> AsyncIterator[EventEnvelope]:
     if max_iterations < 1:
         raise ValueError("max_iterations must be positive")
-    run_id = uuid4().hex
+    run_id = run_id or uuid4().hex
     sequence = 0
     status = "failed"
     pending: dict[str, ToolCallBlock] = {}
+    seen_call_ids: set[str] = set()
     tokens = 0
     cost = 0.0
 
@@ -254,7 +256,9 @@ async def chat_turn(
                     )
                 )
                 break
-            if len({c.call_id for c in calls}) != len(calls):
+            if len({c.call_id for c in calls}) != len(calls) or any(
+                c.call_id in seen_call_ids for c in calls
+            ):
                 yield emit(
                     Error(
                         code="duplicate_call_id",
@@ -269,6 +273,7 @@ async def chat_turn(
             if not calls:
                 status = "completed"
                 break
+            seen_call_ids.update(call.call_id for call in calls)
             pending.update((call.call_id, call) for call in calls)
             if runtime is None:
                 for call in calls:
