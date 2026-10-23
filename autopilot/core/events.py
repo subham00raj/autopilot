@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 from typing import Annotated, Literal
 from uuid import uuid4
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, JsonValue
 
 from autopilot.core.messages import Message, ToolCallBlock
 
@@ -82,6 +82,29 @@ class WarningEvent(BaseModel):
     message: str
 
 
+class ApprovalRequested(BaseModel):
+    type: Literal["approval_requested"] = "approval_requested"
+    call_id: str
+    name: str
+    arguments: dict[str, JsonValue]
+    preview: str
+
+
+class ToolStarted(BaseModel):
+    type: Literal["tool_started"] = "tool_started"
+    call: ToolCallBlock
+
+
+class ToolFinished(BaseModel):
+    type: Literal["tool_finished"] = "tool_finished"
+    call_id: str
+    name: str
+    content: str
+    is_error: bool = False
+    truncated: bool = False
+    duration_ms: float
+
+
 EventPayload = Annotated[
     TextDelta
     | ThinkingDelta
@@ -94,7 +117,10 @@ EventPayload = Annotated[
     | RunStarted
     | MessageCommitted
     | RunFinished
-    | WarningEvent,
+    | WarningEvent
+    | ApprovalRequested
+    | ToolStarted
+    | ToolFinished,
     Field(discriminator="type"),
 ]
 

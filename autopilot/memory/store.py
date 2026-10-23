@@ -10,6 +10,7 @@ from autopilot.core.messages import Message
 
 class ConversationStore:
     def __init__(self, path: Path) -> None:
+        self.path = path.resolve()
         path.parent.mkdir(parents=True, exist_ok=True)
         self.db = sqlite3.connect(path)
         self.db.execute("PRAGMA foreign_keys=ON")

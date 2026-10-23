@@ -7,16 +7,44 @@ from pathlib import Path
 import typer
 
 from autopilot.core.chat import chat_turn
-from autopilot.core.events import Error, TextDelta, Usage, WarningEvent
+from autopilot.core.events import Error, TextDelta, ToolFinished, Usage, WarningEvent
 from autopilot.core.messages import GenerationParams
 from autopilot.memory.store import ConversationStore
 from autopilot.providers import create_provider
 from autopilot.settings import Config, load_config
+from autopilot.tools.runtime import ApprovalRequest, ToolRuntime
+from autopilot.tools.safety import PermissionPolicy
 
 app = typer.Typer(no_args_is_help=True)
 
 
-async def render(store: ConversationStore, session: str, config: Config, prompt: str) -> bool:
+def make_runtime(config: Config) -> ToolRuntime:
+    return ToolRuntime(
+        config.workspace,
+        policy=PermissionPolicy(mode=config.permission_mode, allow=config.allow, deny=config.deny),
+        audit_path=config.audit_path,
+        timeout=config.tool_timeout,
+        output_limit=config.tool_output_limit,
+        memory_mb=config.tool_memory_mb,
+        env_allowlist=config.env_allowlist,
+    )
+
+
+async def approval(request: ApprovalRequest) -> bool:
+    typer.echo(f"\nApproval required: {request.name}\n{request.preview}", err=True)
+    try:
+        return typer.confirm("Allow this exact action?", default=False)
+    except EOFError, typer.Abort:
+        return False
+
+
+async def render(
+    store: ConversationStore,
+    session: str,
+    config: Config,
+    prompt: str,
+    runtime: ToolRuntime | None = None,
+) -> bool:
     success = True
     async for event in chat_turn(
         store,
@@ -27,6 +55,14 @@ async def render(store: ConversationStore, session: str, config: Config, prompt:
             model=config.model, max_tokens=config.max_tokens, temperature=config.temperature
         ),
         prompt,
+        runtime=runtime,
+        approve=approval,
+        max_iterations=config.max_iterations,
+        token_budget=config.token_budget,
+        cost_budget_usd=config.cost_budget_usd,
+        cost_rates=(config.input_cost_per_million, config.output_cost_per_million)
+        if config.input_cost_per_million is not None and config.output_cost_per_million is not None
+        else None,
     ):
         payload = event.payload
         if isinstance(payload, TextDelta):
@@ -34,6 +70,12 @@ async def render(store: ConversationStore, session: str, config: Config, prompt:
         elif isinstance(payload, (Error, WarningEvent)):
             typer.echo(f"\n{payload.message}", err=True)
             success = success and not isinstance(payload, Error)
+        elif isinstance(payload, ToolFinished):
+            status = "error" if payload.is_error else "done"
+            typer.echo(
+                f"\n[{payload.name}: {status}, {payload.duration_ms:.0f} ms]\n{payload.content}",
+                err=True,
+            )
         elif isinstance(payload, Usage):
             typer.echo(
                 f"\n[tokens: {payload.input_tokens} in / {payload.output_tokens} out]", err=True
@@ -52,16 +94,27 @@ def chat(
     base_url: str | None = typer.Option(None),
     session: str | None = typer.Option(None),
     database: Path | None = typer.Option(None),
+    workspace: Path | None = typer.Option(None),
+    permissions: str | None = typer.Option(None, help="ask, accept_edits, auto, read_only"),
 ) -> None:
     """Chat interactively or send one prompt. Resume with --session ID."""
-    config = load_config(provider=provider, model=model, base_url=base_url, database=database)
+    config = load_config(
+        workspace,
+        provider=provider,
+        model=model,
+        base_url=base_url,
+        database=database,
+        permission_mode=permissions,
+    )
     store = ConversationStore(config.database)
+    runner = asyncio.Runner()
+    runtime = make_runtime(config)
     try:
         session = session or store.create((prompt or "New chat")[:80])
         store.head(session)
         typer.echo(f"Session: {session} | {config.provider}/{config.model}", err=True)
         if prompt is not None:
-            if not asyncio.run(render(store, session, config, prompt)):
+            if not runner.run(render(store, session, config, prompt, runtime)):
                 raise typer.Exit(1)
             return
         typer.echo("/exit, /new, /model PROVIDER MODEL [BASE_URL]")
@@ -73,6 +126,8 @@ def chat(
             if line == "/exit":
                 break
             if line == "/new":
+                runner.run(runtime.close())
+                runtime = make_runtime(config)
                 session = store.create()
                 typer.echo(f"Session: {session}")
             elif line.startswith("/model "):
@@ -96,10 +151,12 @@ def chat(
                 typer.echo("Unknown command.")
             elif line.strip():
                 try:
-                    asyncio.run(render(store, session, config, line))
+                    runner.run(render(store, session, config, line, runtime))
                 except KeyboardInterrupt:
                     typer.echo("\nCancelled; conversation retained.")
     finally:
+        runner.run(runtime.close())
+        runner.close()
         store.close()
 
 

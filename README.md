@@ -50,9 +50,9 @@ Thinking deltas are recorded in the event trace but not replayed across provider
 
 Unknown model capabilities are conservative. Set `native_tools = true` only when the
 model supports them. The provider layer offers a validated XML-wrapped JSON fallback
-for other models. Tool execution is introduced in milestone 2.
+for other models. The CLI executes tool calls through the permission engine.
 
-## Current status: milestone 1
+## Current status: milestone 2
 
 Working: typed events and messages, Ollama/OpenAI-compatible/Anthropic HTTP streams,
 native tool-call normalization, capability-aware fallback, retry before first event,
@@ -60,17 +60,65 @@ SQLite persistence and branch storage, history/export, model switching and CLI c
 Existing SDK APIs remain available; `autopilot.core.compat` converts their messages
 into the persisted representation and back.
 
-Not implemented yet: secure built-in tools and agent execution through the new CLI,
-approvals, server/UI, compaction, uploads, RAG, artifacts, MCP, skills and subagents.
+Also working: the iterative tool loop, file tools, bash with persistent cwd and managed
+background jobs, approvals, permission rules, redacted JSONL audit, token/cost budgets,
+parallel reads and subprocess cancellation.
+
+Not implemented yet: server/UI, compaction, uploads, RAG, artifacts, MCP, skills and subagents.
 No UI build exists until milestone 3. Existing SDK agent functionality is retained,
 but is not a substitute for the planned permission-controlled runtime.
+
+## Tools and approvals
+
+```bash
+autopilot chat --workspace /path/to/project --permissions ask
+# Ask: "Create a Python script that fetches http://localhost:8000/data,
+# run it, and fix any errors."
+autopilot chat --workspace /path/to/project --permissions read_only
+```
+
+`ask` allows reads and asks before every write or execution. The terminal shows the
+exact command arguments or full file diff; approval defaults to no. Changed files
+require a fresh approval. `accept_edits` also allows file writes; execution still asks.
+`auto` allows mutations only through configured allow rules, with deny rules taking
+precedence. `read_only` blocks all writes/exec even if allow rules match. Compound shell
+syntax is never auto-approved through a glob rule. Rule examples are in the sample config.
+No approval callback means an approval-required call is denied.
+
+Tools: `read_file`, `write_file`, `edit_file`, `list_dir`, `glob`, literal-text `grep`,
+`bash`, `job_status`, `job_cancel`. Edits require one exact, nonempty match. File tools
+reject traversal, symlinks, hard links, special files, `.env`, `.git`, permission config
+and active transcript/audit files. Read batches run concurrently; mutations run in order
+and are never retried automatically. Bash accepts `timeout` and `background`; background
+jobs return IDs and are killed on session exit or cancellation. Bash cwd persists within
+the running CLI session, while environment assignments do not persist between calls.
+
+The local runner uses POSIX/Linux process groups, memory limits, wall timeouts and
+bounded output. It is **not a filesystem or network sandbox**: an approved shell command
+runs with your host-user privileges. Docker isolation arrives in milestone 5. File reads
+are bounded and timeout in worker threads; writes use bounded synchronous operations so
+cancellation cannot leave a worker writing after the run reports it has stopped.
+
+Audit records live at `~/.autopilot/audit.jsonl` (owner-only permissions). Known environment
+secrets and common credential assignments are redacted from audit, persisted runtime
+messages and event traces. Secrets are not inherited by subprocesses unless you explicitly
+allow their environment-variable names. Tool content matching the injection heuristic
+produces a warning and blocks further writes/exec for that CLI session; start `/new` after
+reviewing the source. This is a conservative heuristic, not comprehensive injection detection.
+
+Set `token_budget` for a per-run conservative token estimate, reconciled with provider usage.
+Set `cost_budget_usd` plus your provider's `input_cost_per_million` and
+`output_cost_per_million` for reported-token cost accounting. Unknown costs stop execution
+before tools. Provider billing can exceed a limit while a request is in flight; this is
+not a billing guarantee. Ctrl+C closes the active stream, kills managed processes and
+persists cancelled tool results so the conversation remains resumable.
 
 ## Verification
 
 ```bash
 uv sync --group dev
-uv run pytest tests/test_autopilot_milestone1.py --cov=autopilot.core --cov=autopilot.providers --cov=autopilot.memory.store
-uv run ruff check autopilot/core autopilot/providers autopilot/cli autopilot/settings.py autopilot/memory/store.py
+uv run pytest tests/test_autopilot_milestone1.py tests/test_autopilot_milestone2.py --cov=autopilot.core --cov=autopilot.tools --cov=autopilot.sandbox --cov-fail-under=80
+uv run ruff check autopilot/core autopilot/providers autopilot/cli autopilot/tools autopilot/sandbox autopilot/settings.py autopilot/memory/store.py
 uv run mypy
 ```
 

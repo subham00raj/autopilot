@@ -62,7 +62,7 @@ select = ["E4", "E7", "E9", "F", "I"]
 [tool.mypy]
 python_version = "3.14"
 strict = true
-files = ["autopilot/core", "autopilot/providers", "autopilot/cli", "autopilot/settings.py", "autopilot/memory/store.py"]
+files = ["autopilot/core", "autopilot/providers", "autopilot/cli", "autopilot/settings.py", "autopilot/memory/store.py", "autopilot/tools", "autopilot/sandbox"]
 
 [[tool.mypy.overrides]]
 module = "tiktoken"
@@ -70,5 +70,5 @@ ignore_missing_imports = true
 
 # Retained SDK modules are migrated separately from the typed streaming runtime.
 [[tool.mypy.overrides]]
-module = ["autopilot.agent.*", "autopilot.llm.*", "autopilot.tools.*", "autopilot.middleware.*", "autopilot.logger", "autopilot.memory.base", "autopilot.memory.memory"]
+module = ["autopilot.agent.*", "autopilot.llm.*", "autopilot.middleware.*", "autopilot.logger", "autopilot.memory.base", "autopilot.memory.memory"]
 follow_imports = "silent"
