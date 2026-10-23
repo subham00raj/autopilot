@@ -1,3 +1,87 @@
+# Autopilot
+
+A local-first assistant harness built on the existing Autopilot agent, tool registry,
+provider adapters and middleware. Python **3.14+**, matching this repository.
+
+## Five-minute quickstart
+
+```bash
+python -m pip install -e .
+# With an existing Ollama installation:
+ollama pull llama3.2
+ollama serve  # only if Ollama is not already running
+# In a second terminal:
+autopilot chat --provider ollama --model llama3.2
+```
+
+The CLI prints a session ID. Resume it with `autopilot chat --session ID`.
+Use `autopilot history` to list chats and `autopilot export ID --format markdown`
+to export the active branch. Ctrl+C cancels an active response and returns to the prompt.
+A second Ctrl+C at the prompt exits.
+
+```bash
+# LM Studio or llama.cpp: OpenAI-compatible chat completions endpoint
+# Supply a model name loaded in your server:
+autopilot chat --provider openai --model YOUR_MODEL --base-url http://127.0.0.1:1234/v1
+# Hosted providers are opt-in. Read keys from environment; never pass keys as arguments.
+export ANTHROPIC_API_KEY=your-key
+autopilot chat --provider anthropic --model YOUR_MODEL
+export OPENAI_API_KEY=your-key
+autopilot chat --provider openai --model YOUR_MODEL --base-url https://api.openai.com/v1
+```
+
+Inside a conversation, `/model PROVIDER MODEL [BASE_URL]` switches models while
+retaining history. `/new` starts a conversation; `/exit` exits. One-shot prompts:
+`autopilot chat "Say hello"`. `python -m autopilot` is also supported.
+
+## Configuration and privacy
+
+Copy [examples/config.toml](examples/config.toml) to `~/.autopilot/config.toml` or
+`.harness/config.toml` in your workspace. Precedence: defaults, user file, workspace
+file, `AUTOPILOT_*` environment variables, CLI options. Configuration uses a
+`[harness]` table. The legacy SDK's `.env` configuration remains supported separately.
+
+Chats and ordered event traces are stored in `~/.autopilot/history.sqlite3` by default.
+Override with `--database PATH` or `AUTOPILOT_DATABASE`. These files contain conversation
+content; keep them private. API credentials are read from the configured environment
+variable and never included in trace events. The new CLI has no telemetry and sends
+requests only to the configured provider. It does not activate legacy tracing middleware.
+Thinking deltas are recorded in the event trace but not replayed across providers.
+
+Unknown model capabilities are conservative. Set `native_tools = true` only when the
+model supports them. The provider layer offers a validated XML-wrapped JSON fallback
+for other models. Tool execution is introduced in milestone 2.
+
+## Current status: milestone 1
+
+Working: typed events and messages, Ollama/OpenAI-compatible/Anthropic HTTP streams,
+native tool-call normalization, capability-aware fallback, retry before first event,
+SQLite persistence and branch storage, history/export, model switching and CLI cancellation.
+Existing SDK APIs remain available; `autopilot.core.compat` converts their messages
+into the persisted representation and back.
+
+Not implemented yet: secure built-in tools and agent execution through the new CLI,
+approvals, server/UI, compaction, uploads, RAG, artifacts, MCP, skills and subagents.
+No UI build exists until milestone 3. Existing SDK agent functionality is retained,
+but is not a substitute for the planned permission-controlled runtime.
+
+## Verification
+
+```bash
+uv sync --group dev
+uv run pytest tests/test_autopilot_milestone1.py --cov=autopilot.core --cov=autopilot.providers --cov=autopilot.memory.store
+uv run ruff check autopilot/core autopilot/providers autopilot/cli autopilot/settings.py autopilot/memory/store.py
+uv run mypy
+```
+
+Tests use deterministic HTTP streams; a live model is not required. Live provider
+connectivity, model quality and the <50 ms overhead target have not yet been benchmarked.
+The inherited SDK modules are outside the new strict typing gate until migrated.
+See [ARCHITECTURE.md](ARCHITECTURE.md) for the runtime contracts and roadmap.
+
+<details>
+<summary>Original Autopilot documentation</summary>
+
 # 🚀 Autopilot
 
 [![Python Version](https://img.shields.io/badge/python-%3E%3E%3D3.14-blue.svg)](https://www.python.org/)
@@ -151,3 +235,5 @@ if __name__ == "__main__":
 ## 📄 License
 
 This project is open-source and available under the MIT License.
+
+</details>
