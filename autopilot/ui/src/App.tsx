@@ -47,16 +47,6 @@ import {
   type Session,
 } from './types';
 
-function isLocalEndpoint(endpoint: string): boolean {
-  try {
-    return ['localhost', '127.0.0.1', '[::1]'].includes(
-      new URL(endpoint).hostname,
-    );
-  } catch {
-    return false;
-  }
-}
-
 function IconButton({
   label,
   children,
@@ -844,9 +834,7 @@ export function App() {
           <div className="topbar-actions">
             <span className="privacy-badge">
               <span />
-              {isLocalEndpoint(config?.base_url || '')
-                ? 'Local model'
-                : 'API provider'}
+              OpenAI
             </span>
             <IconButton
               label="Export conversation"
@@ -1102,7 +1090,7 @@ export function App() {
             <div className="dialog-heading">
               <div>
                 <span className="field-label">WORKSPACE CONNECTION</span>
-                <h2>Model & provider</h2>
+                <h2>OpenAI connection</h2>
               </div>
               <IconButton
                 label="Close connection settings"
@@ -1111,32 +1099,10 @@ export function App() {
                 <X size={18} />
               </IconButton>
             </div>
-            <label>
-              Provider
-              <select
-                value={draft?.provider}
-                onChange={(e) =>
-                  setDraft((c) =>
-                    c
-                      ? {
-                          ...c,
-                          provider: e.target.value,
-                          base_url:
-                            {
-                              ollama: 'http://127.0.0.1:11434',
-                              openai: 'http://127.0.0.1:1234/v1',
-                              anthropic: 'https://api.anthropic.com/v1',
-                            }[e.target.value] || '',
-                        }
-                      : c,
-                  )
-                }
-              >
-                <option value="ollama">Ollama</option>
-                <option value="openai">OpenAI compatible</option>
-                <option value="anthropic">Anthropic</option>
-              </select>
-            </label>
+            <div className="connection-meta">
+              <Orbit size={15} />
+              <span>OpenAI</span>
+            </div>
             <label>
               Model
               <input

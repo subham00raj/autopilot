@@ -37,7 +37,7 @@ class NewSession(Body):
 
 class RunRequest(Body):
     text: str = Field(default="", max_length=100000)
-    provider: Literal["ollama", "openai", "anthropic"] | None = None
+    provider: Literal["openai"] | None = None
     model: str | None = Field(default=None, min_length=1, max_length=200)
     base_url: str | None = Field(default=None, max_length=2048)
     action: Literal["send", "regenerate", "edit"] = "send"
@@ -173,12 +173,6 @@ class Sessions:
                 if k in {"provider", "model", "base_url"} and v is not None
             }
         )
-        if (
-            body.provider is not None
-            and body.provider != self.config.provider
-            and body.base_url is None
-        ):
-            config = config.model_copy(update={"base_url": None, "api_key_env": None})
         if body.base_url and not body.base_url.startswith(("http://", "https://")):
             raise HTTPException(422, "Provider URL must use HTTP or HTTPS")
         text = body.text.strip()

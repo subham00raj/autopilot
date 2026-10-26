@@ -279,3 +279,14 @@ async def test_reused_call_id_cannot_reuse_an_approval(client):
     assert (
         await c.post(f"/api/runs/{rid}/approvals/same-id", json={"approved": True})
     ).status_code == 409
+
+
+@pytest.mark.asyncio
+async def test_non_openai_provider_is_rejected(client):
+    c, _ = client
+    sid = await session(c)
+    response = await c.post(
+        f"/api/sessions/{sid}/runs", json={"text": "hello", "provider": "unsupported"}
+    )
+    assert response.status_code == 422
+    assert (await c.get(f"/api/sessions/{sid}")).json()["messages"] == []

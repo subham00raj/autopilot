@@ -64,7 +64,7 @@ export type Detail = {
   approvals: Approval[];
 };
 export type Config = {
-  provider: string;
+  provider: 'openai';
   model: string;
   base_url: string;
   workspace: string;

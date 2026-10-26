@@ -46,9 +46,7 @@ class ToolCall:
     A provider-independent representation of a tool call.
 
     `signature` is an opaque, provider-specific round-trip token attached to
-    the call by whichever provider produced it — e.g. Gemini's
-    `thought_signature`, which the API requires to be echoed back verbatim
-    on the next request or tool-calling breaks. Providers that don't need
+    the call by whichever provider produced it. Providers that don't need
     this leave it `None`; it's ignored by everything except the provider
     that set it.
     """

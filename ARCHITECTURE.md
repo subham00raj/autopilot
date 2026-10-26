@@ -6,8 +6,8 @@ lives under `autopilot/`; the earlier separate LocalHarness package was removed.
 ## Packages
 
 - `core/`: Pydantic messages, event envelopes, persisted streaming chat, SDK conversions.
-- `providers/`: typed streaming interface, HTTP adapters, capability registry and fallback grammar.
-- `llm/`: existing SDK adapters, serializers and legacy message APIs; retained for compatibility.
+- `providers/`: typed streaming interface, the OpenAI HTTP adapter, capability registry and fallback grammar.
+- `llm/`: the OpenAI SDK adapter, serializer and legacy message APIs; retained for compatibility.
 - `agent/`: existing SDK tool loop, retained for compatibility. The CLI uses `core.chat`.
 - `tools/`: shared decorator/registry, built-in tools, descriptor-based filesystem access, policy and audit.
 - `memory/`: SQLite conversations/events and existing memory lifecycle interfaces.
@@ -137,6 +137,6 @@ The React UI uses a virtualized, measured message list with overscan. Markdown r
 skips raw HTML and remote images; code highlighting escapes source. Lucide supplies
 icons, Tailwind supplies the styling toolchain, and all type/layout assets are local.
 The npm build performs TypeScript checking and creates the bundle served by FastAPI.
-Playwright drives a real browser against a test-only provider and covers streaming,
-approvals, subprocess cancellation, reconnect, branches, model selection, export,
-token authentication, 520-message virtualization and desktop/mobile layouts.
+API tests cover authentication, streaming replay, approvals, subprocess cancellation,
+branches, model selection and request validation. The frontend is checked with
+TypeScript, Prettier and a production build.

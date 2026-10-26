@@ -18,7 +18,7 @@ async def normalize_error(
     Catch provider-SDK exceptions raised inside the wrapped block and
     re-raise them as this project's ModelError hierarchy.
 
-    Reusable across provider implementations (OpenAI, Anthropic, ...) —
+    Shared by the OpenAI async and synchronous implementations —
     each subclass just passes in its own SDK's exception types.
 
     Works for both a coroutine body and an async-generator body

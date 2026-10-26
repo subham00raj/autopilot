@@ -89,7 +89,6 @@ async def render(
 @app.command()
 def chat(
     prompt: str | None = typer.Argument(None),
-    provider: str | None = typer.Option(None),
     model: str | None = typer.Option(None),
     base_url: str | None = typer.Option(None),
     session: str | None = typer.Option(None),
@@ -100,7 +99,6 @@ def chat(
     """Chat interactively or send one prompt. Resume with --session ID."""
     config = load_config(
         workspace,
-        provider=provider,
         model=model,
         base_url=base_url,
         database=database,
@@ -117,7 +115,7 @@ def chat(
             if not runner.run(render(store, session, config, prompt, runtime)):
                 raise typer.Exit(1)
             return
-        typer.echo("/exit, /new, /model PROVIDER MODEL [BASE_URL]")
+        typer.echo("/exit, /new, /model MODEL [BASE_URL]")
         while True:
             try:
                 line = typer.prompt("You")
@@ -131,17 +129,15 @@ def chat(
                 session = store.create()
                 typer.echo(f"Session: {session}")
             elif line.startswith("/model "):
-                parts = line.split(maxsplit=3)
-                if len(parts) < 3:
-                    typer.echo("Usage: /model PROVIDER MODEL [BASE_URL]")
+                parts = line.split(maxsplit=2)
+                if len(parts) < 2:
+                    typer.echo("Usage: /model MODEL [BASE_URL]")
                     continue
                 try:
                     values = config.model_dump()
                     values.update(
-                        provider=parts[1],
-                        model=parts[2],
-                        base_url=parts[3] if len(parts) == 4 else None,
-                        api_key_env=None,
+                        model=parts[1],
+                        base_url=parts[2] if len(parts) == 3 else config.base_url,
                     )
                     config = Config.model_validate(values)
                     typer.echo(f"Using {config.provider}/{config.model}; history retained.")
@@ -192,7 +188,6 @@ def serve(
     port: int = typer.Option(8765, min=1024, max=65535),
     workspace: Path | None = typer.Option(None),
     database: Path | None = typer.Option(None),
-    provider: str | None = typer.Option(None),
     model: str | None = typer.Option(None),
     base_url: str | None = typer.Option(None),
 ) -> None:
@@ -203,9 +198,7 @@ def serve(
 
     from autopilot.server.app import create_app
 
-    config = load_config(
-        workspace, database=database, provider=provider, model=model, base_url=base_url
-    )
+    config = load_config(workspace, database=database, model=model, base_url=base_url)
     app_instance = create_app(config)
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     for candidate in range(port, min(port + 20, 65536)):

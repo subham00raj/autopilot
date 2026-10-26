@@ -1,31 +1,16 @@
-from typing import TYPE_CHECKING
+"""OpenAI SDK adapter, imported lazily."""
+
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from autopilot.llm.openai.chat import ChatOpenAI
-    from autopilot.llm.anthropic.chat import ChatAnthropic
-    from autopilot.llm.nvidia.chat import ChatNVIDIA
-    from autopilot.llm.gemini.chat import ChatGemini
 
-__all__ = [
-    "ChatOpenAI",
-    "ChatAnthropic",
-    "ChatNVIDIA",
-    "ChatGemini",
-]
-
-_LAZY_IMPORTS = {
-    "ChatOpenAI": "autopilot.llm.openai.chat",
-    "ChatAnthropic": "autopilot.llm.anthropic.chat",
-    "ChatNVIDIA": "autopilot.llm.nvidia.chat",
-    "ChatGemini": "autopilot.llm.gemini.chat",
-}
+__all__ = ["ChatOpenAI"]
 
 
-def __getattr__(name: str):
-    module_path = _LAZY_IMPORTS.get(name)
-    if module_path is None:
+def __getattr__(name: str) -> Any:
+    if name != "ChatOpenAI":
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    from autopilot.llm.openai.chat import ChatOpenAI
 
-    import importlib
-    module = importlib.import_module(module_path)
-    return getattr(module, name)
+    return ChatOpenAI

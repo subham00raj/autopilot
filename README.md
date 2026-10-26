@@ -1,37 +1,27 @@
 # Autopilot
 
 A local-first assistant harness built on the existing Autopilot agent, tool registry,
-provider adapters and middleware. Python **3.14+**, matching this repository.
+the OpenAI adapter and middleware. Python **3.14+**, matching this repository.
+Conversation storage, tools and UI run locally; prompts are sent to the configured OpenAI endpoint.
 
 ## Five-minute quickstart
 
 ```bash
-python -m pip install -e .
-# With an existing Ollama installation:
-ollama pull llama3.2
-ollama serve  # only if Ollama is not already running
-# In a second terminal:
-autopilot chat --provider ollama --model llama3.2
+uv sync --group dev
+export OPENAI_API_KEY=your-key
+uv run autopilot chat
 ```
+
+Alternatively, install with Python 3.14+: `python -m pip install -e .`.
+Credentials are read from the environment; never pass keys as command arguments.
+The default endpoint is `https://api.openai.com/v1`. Set `AUTOPILOT_MODEL` or
+`--model` to an OpenAI model available to your account.
 
 The CLI prints a session ID. Resume it with `autopilot chat --session ID`.
 Use `autopilot history` to list chats and `autopilot export ID --format markdown`
 to export the active branch. Ctrl+C cancels an active response and returns to the prompt.
-A second Ctrl+C at the prompt exits.
-
-```bash
-# LM Studio or llama.cpp: OpenAI-compatible chat completions endpoint
-# Supply a model name loaded in your server:
-autopilot chat --provider openai --model YOUR_MODEL --base-url http://127.0.0.1:1234/v1
-# Hosted providers are opt-in. Read keys from environment; never pass keys as arguments.
-export ANTHROPIC_API_KEY=your-key
-autopilot chat --provider anthropic --model YOUR_MODEL
-export OPENAI_API_KEY=your-key
-autopilot chat --provider openai --model YOUR_MODEL --base-url https://api.openai.com/v1
-```
-
-Inside a conversation, `/model PROVIDER MODEL [BASE_URL]` switches models while
-retaining history. `/new` starts a conversation; `/exit` exits. One-shot prompts:
+Inside a conversation, `/model MODEL [BASE_URL]` switches models while retaining
+history. `/new` starts a conversation; `/exit` exits. One-shot prompts:
 `autopilot chat "Say hello"`. `python -m autopilot` is also supported.
 
 ## Web workspace
@@ -46,8 +36,8 @@ Open the URL printed by `serve`. It includes a random access token in the fragme
 the UI removes the fragment immediately and keeps the token in session storage.
 A bare URL shows a token entry form. The server binds only to `127.0.0.1`, defaults to
 port **8765**, and chooses the next free port if needed. Keep this terminal running.
-Provider keys remain on the server and are read from your environment. A running model
-server or configured hosted provider is required for actual responses.
+The OpenAI API key remains on the server and is read from your environment.
+An API key and access to the selected OpenAI model are required for responses.
 
 The workspace includes streaming Markdown, highlighted/copyable code, collapsible
 thinking and tool calls, exact command/diff approvals, cancellation, model connection
@@ -65,21 +55,6 @@ build is served by FastAPI and included in Python packages built after the UI bu
 All frontend assets are local; no CDN fonts, remote images or analytics are loaded.
 Raw HTML in Markdown is disabled and the server applies a restrictive CSP.
 
-Browser verification uses a **test-only deterministic provider** and never needs an API
-key or installed model:
-
-```bash
-# After installing the Python dev dependencies and frontend packages:
-cd autopilot/ui
-npx playwright install chromium
-npm test
-npm run format:check
-```
-
-Playwright starts a fixture backend on `127.0.0.1:8876`. Desktop/mobile screenshots
-and failure traces are written to `autopilot/ui/test-results/` and are not committed.
-`PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` can point to an existing Chromium installation.
-
 ## Configuration and privacy
 
 Copy [examples/config.toml](examples/config.toml) to `~/.autopilot/config.toml` or
@@ -92,15 +67,15 @@ Override with `--database PATH` or `AUTOPILOT_DATABASE`. These files contain con
 content; keep them private. API credentials are read from the configured environment
 variable and never included in trace events. The new CLI has no telemetry and sends
 requests only to the configured provider. It does not activate legacy tracing middleware.
-Thinking deltas are recorded in the event trace but not replayed across providers.
+Thinking deltas are recorded in the event trace but not replayed as conversation text.
 
-Unknown model capabilities are conservative. Set `native_tools = true` only when the
-model supports them. The provider layer offers a validated XML-wrapped JSON fallback
+Native tool calling is enabled by default. Set `native_tools = false` for a model that
+does not support tools. The provider layer offers a validated XML-wrapped JSON fallback
 for other models. The CLI executes tool calls through the permission engine.
 
 ## Current status: milestone 3
 
-Working: typed events and messages, Ollama/OpenAI-compatible/Anthropic HTTP streams,
+Working: typed events and messages, OpenAI HTTP streams,
 native tool-call normalization, capability-aware fallback, retry before first event,
 SQLite persistence and branch storage, history/export, model switching and CLI cancellation.
 Existing SDK APIs remain available; `autopilot.core.compat` converts their messages
@@ -172,166 +147,8 @@ uv run ruff check autopilot/core autopilot/providers autopilot/cli autopilot/too
 uv run mypy
 ```
 
-Tests use deterministic HTTP streams; a live model is not required. Live provider
-connectivity, model quality and the <50 ms overhead target have not yet been benchmarked.
-The inherited SDK modules are outside the new strict typing gate until migrated.
+Tests use deterministic HTTP streams; an API key is not required. The UI is verified
+with TypeScript checking and a production build. The <50 ms overhead target has not
+yet been benchmarked.
+The retained OpenAI SDK modules are outside the new strict typing gate until migrated.
 See [ARCHITECTURE.md](ARCHITECTURE.md) for the runtime contracts and roadmap.
-
-<details>
-<summary>Original Autopilot documentation</summary>
-
-# 🚀 Autopilot
-
-[![Python Version](https://img.shields.io/badge/python-%3E%3E%3D3.14-blue.svg)](https://www.python.org/)
-[![LangChain](https://img.shields.io/badge/LangChain-1.3%2B-green.svg)](https://python.langchain.com/)
-[![Playwright](https://img.shields.io/badge/Playwright-Async%2BStealth-orange.svg)](https://playwright.dev/)
-[![Observability](https://img.shields.io/badge/Langfuse-Tracing-purple.svg)](https://langfuse.com/)
-
-**Autopilot** is a powerful, browser-based autonomous AI agent framework. Designed to navigate web applications like a human, Autopilot leverages **Chrome DevTools Protocol (CDP)** accessibility trees, smart DOM compaction, and structured multi-LLM planning to break down high-level goals into atomic, measurable browser actions.
-
----
-
-## ✨ Key Features
-
-- **🧠 Multi-LLM Unified Inference Architecture**
-  - Seamlessly switch between top-tier models: **OpenAI** (`gpt-4o`), **Anthropic** (`claude-sonnet-4`), and **Google Gemini** (`gemini-2.5-pro`).
-  - Unified `LLM` wrapper supporting both synchronous (`invoke`) and asynchronous (`ainvoke`) execution with native Pydantic structured output validation (`with_structured_output`).
-  - Built-in **Langfuse** observability callbacks for real-time tracing, debugging, and prompt monitoring.
-
-- **🕸️ Smart CDP Accessibility Tree Compaction (`tools/browser/`)**
-  - Uses Playwright and CDP (`Accessibility.getFullAXTree`) to capture complete page accessibility structures.
-  - **Noise Pruning:** Automatically strips redundant wrappers (`InlineTextBox`, `presentation`, `generic`) while preserving semantic landmarks (`heading`, `table`, `form`, `main`).
-  - **Interactive `@eN` References:** Assigns unique, lightweight `@e1`, `@e2`, ... tags to interactive elements (`button`, `link`, `textbox`, `searchbox`). Each reference maps directly to a `backendDOMNodeId`, enabling precise click and type actions via DOM resolution.
-  - **List & Card Truncation:** Gracefully truncates massive repeated sibling elements (`max_children_per_node`) to keep LLM context windows clean without losing structural context.
-  - **Stealth Browsing:** Integrated `playwright-stealth` prevents bot detection during automated navigation.
-
-- **🤖 Autonomous Planning & State Tracking (`agent/`)**
-  - **`PlannerAgent`:** Translates user goals into atomic, sequential browser execution plans with measurable success criteria.
-  - **`AgentState`:** Pydantic-powered state tracking monitoring goal execution, current step index, page HTML, and completion status.
-
-- **📋 Clean & Colorized Logging (`logger.py`)**
-  - Automatic background logging to `logs/agentx.log`.
-  - Optional color-coded console output toggled via environment variables (`CONSOLE_LOGS=true`).
-
----
-
-## 📁 Project Structure
-
-```text
-autopilot/
-├── agent/
-│   ├── base.py                 # Base agent loop and planning prompts
-│   ├── planner.py              # PlannerAgent breaking goals into atomic browser steps
-│   └── state.py                # Pydantic AgentState definitions
-├── llm/
-│   ├── config.py               # Model and tracing configurations (OpenAI, Anthropic, Gemini)
-│   ├── factory.py              # Provider instantiation factory
-│   ├── model.py                # Unified LLM wrapper supporting structured Pydantic outputs
-│   └── trace.py                # Langfuse observability integration
-├── tools/
-│   └── browser/
-│       ├── control.py          # Playwright browser automation and CDP tree acquisition
-│       └── sanitize.py         # AXTree compaction, filtering, and @eN reference mapping
-├── logger.py                   # Dual file/console logging configuration
-├── pyproject.toml              # Project metadata and dependencies (uv / pip)
-└── README.md
-```
-
----
-
-## 🛠️ Installation & Setup
-
-### Prerequisites
-- **Python 3.14+**
-- Chromium browser binaries for Playwright
-
-### 1. Clone the Repository
-```bash
-git clone https://github.com/subham00raj/autopilot.git
-cd autopilot
-```
-
-### 2. Install Dependencies
-Using `uv` (recommended) or `pip`:
-```bash
-# Using uv
-uv sync
-
-# Or install Playwright & dependencies directly
-pip install -r requirements.txt # or install from pyproject.toml
-playwright install chromium
-```
-
-### 3. Configure Environment Variables
-Create a `.env` file in the root directory with your API keys and configuration preferences:
-
-```env
-# --- LLM Provider API Keys ---
-OPENAI_API_KEY="sk-..."
-ANTHROPIC_API_KEY="sk-ant-..."
-GEMINI_API_KEY="AIza..."
-
-# --- Langfuse Tracing & Observability ---
-LANGFUSE_PUBLIC_KEY="pk-lf-..."
-LANGFUSE_SECRET_KEY="sk-lf-..."
-LANGFUSE_HOST="https://cloud.langfuse.com"
-
-# --- Browser & Logging Configuration ---
-HEADLESS="true"          # Set to false to see browser window during execution
-CONSOLE_LOGS="true"      # Set to true for colorized console logs
-LOG_LEVEL="INFO"
-```
-
----
-
-## 🚀 Quick Start
-
-### 1. Running LLM Inference with Structured Outputs
-```python
-from llm.model import LLM
-from llm.config import Provider
-from langchain_core.messages import HumanMessage
-from pydantic import BaseModel
-
-# Define structured schema
-class StepPlan(BaseModel):
-    action: str
-    target_ref: str
-    reasoning: str
-
-# Initialize LLM (Gemini, OpenAI, or Anthropic)
-llm = LLM(provider=Provider.GEMINI)
-
-response = llm.invoke(
-    [HumanMessage(content="Click on the search bar and type 'AI Agent'")],
-    schema=StepPlan
-)
-print(response)
-```
-
-### 2. Scraping & Compacting Page Accessibility Trees
-```python
-import asyncio
-from tools.browser.control import scrape
-
-async def main():
-    # Scrape raw AXTree and receive compacted tree with element references
-    raw_tree, compacted = await scrape("https://www.amazon.com")
-    
-    print("=== Compact Accessibility Tree ===")
-    print(compacted["text"])
-    
-    print("\n=== Element References (backendDOMNodeId mapping) ===")
-    print(compacted["refs"])
-
-if __name__ == "__main__":
-    asyncio.run(main())
-```
-
----
-
-## 📄 License
-
-This project is open-source and available under the MIT License.
-
-</details>

@@ -18,10 +18,8 @@ from autopilot.llm.message import (
     UserMessage,
 )
 from autopilot.memory.store import ConversationStore
-from autopilot.providers.anthropic import AnthropicProvider
 from autopilot.providers.capabilities import Capabilities, CapabilityRegistry, count_tokens
 from autopilot.providers.fallback import FallbackParser
-from autopilot.providers.ollama import OllamaProvider
 from autopilot.providers.openai import OpenAIProvider
 from autopilot.providers.routed import RoutedProvider
 from autopilot.settings import load_config
@@ -92,63 +90,6 @@ async def test_openai_fragmented_calls_and_usage():
 
 
 @pytest.mark.asyncio
-async def test_ollama_stream():
-    chunks = [
-        {
-            "message": {
-                "content": "hello",
-                "thinking": "hmm",
-                "tool_calls": [{"function": {"name": "read", "arguments": {"path": "a"}}}],
-            }
-        },
-        {"done": True, "prompt_eval_count": 4, "eval_count": 5},
-    ]
-    provider = OllamaProvider(
-        "http://test",
-        transport=httpx.MockTransport(
-            lambda _: httpx.Response(200, text="\n".join(map(json.dumps, chunks)))
-        ),
-    )
-    events = await collect(provider)
-    assert events[0].text == "hello"
-    assert any(isinstance(e, ToolCallEnd) for e in events)
-    assert events[-1].type == "stop"
-
-
-@pytest.mark.asyncio
-async def test_anthropic_stream():
-    chunks = [
-        {"type": "message_start", "message": {"usage": {"input_tokens": 2}}},
-        {"type": "content_block_delta", "delta": {"type": "text_delta", "text": "Hi"}},
-        {
-            "type": "content_block_start",
-            "index": 1,
-            "content_block": {"type": "tool_use", "id": "c", "name": "read", "input": {}},
-        },
-        {
-            "type": "content_block_delta",
-            "index": 1,
-            "delta": {"type": "input_json_delta", "partial_json": '{"path":"a"}'},
-        },
-        {"type": "content_block_stop", "index": 1},
-        {
-            "type": "message_delta",
-            "delta": {"stop_reason": "tool_use"},
-            "usage": {"output_tokens": 5},
-        },
-        {"type": "message_stop"},
-    ]
-    events = await collect(
-        AnthropicProvider(
-            "http://test/v1",
-            transport=httpx.MockTransport(lambda _: httpx.Response(200, text=sse(*chunks))),
-        )
-    )
-    assert next(e.call for e in events if isinstance(e, ToolCallEnd)).arguments == {"path": "a"}
-    assert events[-1] == Stop(reason="tool_use")
-
-
-@pytest.mark.asyncio
 async def test_retry_only_before_first_event():
     attempts = 0
 
@@ -179,7 +120,7 @@ async def test_retry_only_before_first_event():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("provider", [OpenAIProvider, OllamaProvider, AnthropicProvider])
+@pytest.mark.parametrize("provider", [OpenAIProvider])
 async def test_http_errors_are_redacted(provider):
     events = await collect(
         provider(
@@ -212,7 +153,7 @@ async def test_persistence_resume_switch_and_branch(tmp_path):
     store = ConversationStore(path)
     session = store.create()
     first = FakeProvider()
-    events = [e async for e in chat_turn(store, session, first, "ollama", PARAMS, "one")]
+    events = [e async for e in chat_turn(store, session, first, "openai", PARAMS, "one")]
     assert events[-1].payload.status == "completed"
     assert [e.sequence for e in events] == list(range(1, len(events) + 1))
     store.close()
@@ -268,7 +209,7 @@ async def test_cancellation_recorded(tmp_path):
     session = store.create()
 
     async def consume():
-        return [e async for e in chat_turn(store, session, Blocking(), "ollama", PARAMS, "hi")]
+        return [e async for e in chat_turn(store, session, Blocking(), "openai", PARAMS, "hi")]
 
     task = asyncio.create_task(consume())
     await started.wait()
@@ -379,12 +320,36 @@ def test_cli_chat_and_interactive_model_switch(tmp_path, monkeypatch):
     runner = CliRunner()
     database = str(tmp_path / "cli.db")
     result = runner.invoke(app, ["chat", "hello", "--database", database])
-    assert result.exit_code == 0 and "ollama" in result.output
+    assert result.exit_code == 0 and "openai" in result.output
     result = runner.invoke(
         app,
         ["chat", "--database", database],
-        input="one\n/model openai other http://localhost:1234/v1\ntwo\n/exit\n",
+        input="one\n/model other http://localhost:1234/v1\ntwo\n/exit\n",
     )
     assert result.exit_code == 0
-    assert [m.text for m in providers[-1].histories[0]] == ["one", "ollama", "two"]
+    assert [m.text for m in providers[-1].histories[0]] == ["one", "openai", "two"]
 
+
+def test_openai_defaults_and_factory(monkeypatch):
+    from autopilot.providers import create_provider
+    from autopilot.settings import Config
+
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    config = Config()
+    assert config.provider == "openai"
+    assert config.endpoint == "https://api.openai.com/v1"
+    assert config.api_key == "test-key"
+    assert config.native_tools
+    provider = create_provider(config)
+    assert isinstance(provider.provider, OpenAIProvider)
+    assert Config(base_url="http://localhost:9000/v1").endpoint == "http://localhost:9000/v1"
+
+
+@pytest.mark.parametrize("unsupported", ["ollama", "anthropic", "gemini", "nvidia"])
+def test_unsupported_provider_rejected(unsupported):
+    from pydantic import ValidationError
+
+    from autopilot.settings import Config
+
+    with pytest.raises(ValidationError):
+        Config.model_validate({"provider": unsupported})
