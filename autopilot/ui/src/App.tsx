@@ -20,6 +20,7 @@ import {
   Folder,
   GitBranch,
   Menu,
+  LoaderCircle,
   MessageSquare,
   Monitor,
   Moon,
@@ -37,6 +38,7 @@ import {
 } from 'lucide-react';
 import { api, getToken, setToken, stream } from './api';
 import { Markdown } from './Markdown';
+import { useWorkingVerb } from './useWorkingVerb';
 import {
   messageText,
   type Approval,
@@ -119,12 +121,14 @@ function Transcript({
   messages,
   events,
   active,
+  workingLabel,
   onEdit,
   onRegenerate,
 }: {
   messages: Message[];
   events: Event[];
   active: boolean;
+  workingLabel: string;
   onEdit: (m: Message) => void;
   onRegenerate: (m: Message) => void;
 }) {
@@ -326,8 +330,16 @@ function Transcript({
               <div className="message-meta">
                 <strong>Autopilot</strong>
                 <span className="stream-status">
-                  <i />
-                  Working
+                  <LoaderCircle
+                    size={12}
+                    className={
+                      workingLabel === 'Awaiting approval'
+                        ? ''
+                        : 'thinking-spinner'
+                    }
+                    aria-hidden="true"
+                  />
+                  <span className="working-verb">{workingLabel}</span>
                 </span>
               </div>
               {thinking && (
@@ -376,6 +388,8 @@ export function App() {
   const [messages, setMessages] = useState<Message[]>([]);
   const [run, setRun] = useState<string | null>(null);
   const [approval, setApproval] = useState<Approval | null>(null);
+  const workingVerb = useWorkingVerb(run, !!approval);
+  const workingLabel = approval ? 'Awaiting approval' : workingVerb;
   const [prompt, setPrompt] = useState('');
   const [edit, setEdit] = useState<Message | null>(null);
   const [search, setSearch] = useState('');
@@ -397,7 +411,7 @@ export function App() {
     if (!settings) return;
     const before = document.activeElement as HTMLElement | null;
     const dialog = document.querySelector<HTMLElement>('.settings-dialog');
-    dialog?.querySelector<HTMLElement>('select')?.focus();
+    dialog?.querySelector<HTMLElement>('input')?.focus();
     const trap = (e: KeyboardEvent) => {
       if (e.key !== 'Tab' || !dialog) return;
       const nodes = Array.from(
@@ -893,6 +907,7 @@ export function App() {
             messages={messages}
             events={events}
             active={!!run}
+            workingLabel={workingLabel}
             onEdit={(message) => {
               setEdit(message);
               setPrompt(messageText(message));
@@ -1066,8 +1081,18 @@ export function App() {
           </form>
           <footer className="statusbar">
             <span>
-              <i className={run ? 'status-working' : ''} />
-              {run ? (approval ? 'Awaiting approval' : 'Working') : 'Ready'}
+              {run ? (
+                <LoaderCircle
+                  size={11}
+                  className={approval ? '' : 'thinking-spinner'}
+                  aria-hidden="true"
+                />
+              ) : (
+                <i />
+              )}
+              <span className="working-verb">
+                {run ? workingLabel : 'Ready'}
+              </span>
               <span className="status-separator">·</span>
               {config?.provider}
             </span>

@@ -5,9 +5,7 @@ import time
 from pathlib import Path
 
 import pytest
-from typer.testing import CliRunner
 
-from autopilot.cli.main import app
 from autopilot.core.chat import chat_turn
 from autopilot.core.events import Stop, TextDelta, ToolCallEnd, Usage
 from autopilot.core.messages import GenerationParams, ToolCallBlock, ToolResultBlock
@@ -444,29 +442,6 @@ async def test_async_registry_and_errors():
         registry.execute("ping")
     with pytest.raises(TypeError):
         registry.execute_validated("ping", {})
-
-
-def test_cli_approval_dialog(tmp_path, monkeypatch):
-    from autopilot.cli import main
-
-    root = tmp_path / "work"
-    root.mkdir()
-    model = ScriptModel(
-        [
-            tool_turn(call("write_file", path="hello", content="world")),
-            [TextDelta(text="done"), Stop(reason="stop")],
-        ]
-    )
-    monkeypatch.setattr(main, "create_provider", lambda _: model)
-    monkeypatch.setenv("AUTOPILOT_AUDIT_PATH", str(tmp_path / "audit.jsonl"))
-    result = CliRunner().invoke(
-        app,
-        ["chat", "write hello", "--workspace", str(root), "--database", str(tmp_path / "h.db")],
-        input="y\n",
-    )
-    assert result.exit_code == 0, result.output
-    assert "+world" in result.output and "Allow this exact action?" in result.output
-    assert (root / "hello").read_text() == "world"
 
 
 @pytest.mark.asyncio

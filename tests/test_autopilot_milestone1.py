@@ -3,9 +3,7 @@ import json
 
 import httpx
 import pytest
-from typer.testing import CliRunner
 
-from autopilot.cli.main import app
 from autopilot.core.chat import chat_turn
 from autopilot.core.compat import from_legacy, to_legacy
 from autopilot.core.events import Error, Stop, TextDelta, ToolCallEnd
@@ -288,46 +286,6 @@ def test_capabilities():
     registry.register("local", "test", Capabilities(tools=True))
     assert registry.get("local", "test").tools
     assert count_tokens("") == 0
-
-
-def test_cli_history_export(tmp_path):
-    path = tmp_path / "h.db"
-    store = ConversationStore(path)
-    session = store.create("test")
-    store.append(session, Message(role="user", content=[TextBlock(text="hello")]))
-    store.close()
-    runner = CliRunner()
-    assert session in runner.invoke(app, ["history", "--database", str(path)]).output
-    result = runner.invoke(app, ["export", session, "--database", str(path)])
-    assert result.exit_code == 0 and json.loads(result.output)[0]["role"] == "user"
-    result = runner.invoke(
-        app, ["export", session, "--database", str(path), "--format", "markdown"]
-    )
-    assert "hello" in result.output
-
-
-def test_cli_chat_and_interactive_model_switch(tmp_path, monkeypatch):
-    from autopilot.cli import main
-
-    providers = []
-
-    def factory(config):
-        provider = FakeProvider(config.provider)
-        providers.append(provider)
-        return provider
-
-    monkeypatch.setattr(main, "create_provider", factory)
-    runner = CliRunner()
-    database = str(tmp_path / "cli.db")
-    result = runner.invoke(app, ["chat", "hello", "--database", database])
-    assert result.exit_code == 0 and "openai" in result.output
-    result = runner.invoke(
-        app,
-        ["chat", "--database", database],
-        input="one\n/model other http://localhost:1234/v1\ntwo\n/exit\n",
-    )
-    assert result.exit_code == 0
-    assert [m.text for m in providers[-1].histories[0]] == ["one", "openai", "two"]
 
 
 def test_openai_defaults_and_factory(monkeypatch):

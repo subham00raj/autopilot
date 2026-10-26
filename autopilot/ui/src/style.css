@@ -1386,3 +1386,25 @@ pre {
 :root[data-theme='dark'] .hljs-function {
   color: #a4bbde;
 }
+
+.thinking-spinner {
+  animation: thinking-spin 1.5s linear infinite;
+  flex-shrink: 0;
+}
+@keyframes thinking-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.stream-status .working-verb {
+  display: inline-block;
+  min-width: 112px;
+}
+.statusbar .working-verb {
+  min-width: 92px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .thinking-spinner {
+    animation: none;
+  }
+}

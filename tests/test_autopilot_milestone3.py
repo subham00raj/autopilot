@@ -290,3 +290,40 @@ async def test_non_openai_provider_is_rejected(client):
     )
     assert response.status_code == 422
     assert (await c.get(f"/api/sessions/{sid}")).json()["messages"] == []
+
+
+def test_web_launcher_uses_loopback_and_skips_occupied_port(tmp_path, monkeypatch, capsys):
+    import socket
+
+    from autopilot.server import __main__ as launcher
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("AUTOPILOT_WORKSPACE", str(tmp_path))
+    occupied = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    occupied.bind(("127.0.0.1", 0))
+    port = occupied.getsockname()[1]
+    monkeypatch.setenv("AUTOPILOT_PORT", str(port))
+    captured = []
+
+    def run(server, sockets):
+        captured.append(sockets[0].getsockname())
+        assert server.config.host == "127.0.0.1"
+        assert server.config.access_log is False
+
+    monkeypatch.setattr(launcher.uvicorn.Server, "run", run)
+    try:
+        launcher.main()
+    finally:
+        occupied.close()
+    assert captured[0][0] == "127.0.0.1"
+    assert captured[0][1] > port
+    assert f"http://127.0.0.1:{captured[0][1]}/#token=" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("value", ["0", "80", "65536", "invalid"])
+def test_web_launcher_rejects_invalid_ports(monkeypatch, value):
+    from autopilot.server.__main__ import main
+
+    monkeypatch.setenv("AUTOPILOT_PORT", value)
+    with pytest.raises(ValueError):
+        main()

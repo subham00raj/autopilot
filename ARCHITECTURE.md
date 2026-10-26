@@ -8,11 +8,10 @@ lives under `autopilot/`; the earlier separate LocalHarness package was removed.
 - `core/`: Pydantic messages, event envelopes, persisted streaming chat, SDK conversions.
 - `providers/`: typed streaming interface, the OpenAI HTTP adapter, capability registry and fallback grammar.
 - `llm/`: the OpenAI SDK adapter, serializer and legacy message APIs; retained for compatibility.
-- `agent/`: existing SDK tool loop, retained for compatibility. The CLI uses `core.chat`.
+- `agent/`: existing SDK tool loop, retained for compatibility. The web server uses `core.chat`.
 - `tools/`: shared decorator/registry, built-in tools, descriptor-based filesystem access, policy and audit.
 - `memory/`: SQLite conversations/events and existing memory lifecycle interfaces.
 - `middleware/`: existing optional logging, metrics and tracing integrations.
-- `cli/`: Typer renderer, model selection, resume and export.
 - `settings.py`: layered local configuration, separate from legacy SDK environment configuration.
 
 `sandbox/` provides the local process runner and a child-only resource setup program.
@@ -23,7 +22,7 @@ Later milestones add Docker execution, `mcp/` and `skills/`.
 
 ```mermaid
 sequenceDiagram
-    participant R as CLI / UI
+    participant R as Web UI
     participant C as Core runtime
     participant S as SQLite
     participant P as Provider
@@ -59,7 +58,7 @@ only before the first event, avoiding duplicated visible output.
 
 SQLite stores messages as validated JSON, parent relationships, active session heads
 and event envelopes. Editing/regenerating can create a branch by appending from an
-older parent; the CLI branch editor arrives with the UI milestone. Storage is local,
+older parent; the UI can select earlier branch heads. Storage is local,
 uses WAL and foreign keys, and does not store provider credentials.
 
 The original SDK dataclasses remain available through `autopilot.llm.message`.
@@ -71,7 +70,7 @@ configuration and provider-specific opaque signatures remain future integration 
 
 ## Milestones
 
-1. Provider streams, CLI and SQLite.
+1. Provider streams and SQLite.
 2. Permission-controlled tool loop, workspace tools, subprocess cancellation and audit.
 3. Authenticated local FastAPI, SSE and React UI.
 4. Context accounting, prompt builder and compaction.
@@ -102,7 +101,7 @@ Process groups carry a wall timeout and bounded draining output buffers. A separ
 child configures POSIX resource limits and execs bash, avoiding unsafe parent pre-exec
 callbacks when read tools use threads. Cancellation kills process groups, closes streams,
 finishes pending tool messages with errors and records the cancelled run. Managed
-background jobs belong to one CLI lifetime; `/new` and exit clean them up.
+background jobs belong to a conversation runtime and are cleaned up on cancellation or server shutdown.
 
 Token budgets use a byte-based estimate during streaming and reconcile reported usage;
 cost budgets use reported costs or user-configured per-million-token rates. Neither
@@ -140,3 +139,15 @@ The npm build performs TypeScript checking and creates the bundle served by Fast
 API tests cover authentication, streaming replay, approvals, subprocess cancellation,
 branches, model selection and request validation. The frontend is checked with
 TypeScript, Prettier and a production build.
+
+## Web-only launch and activity labels
+
+`python -m autopilot.server` starts the loopback web server. There is no terminal
+chat client or installed console entry point. Workspace, model, database, permissions
+and provider options come from layered configuration and environment variables;
+`AUTOPILOT_PORT` selects the listening port, with fallback to the next available port.
+
+The frontend owns the activity verb list and rotation timer. Each run starts at a
+random list position, advances every 2.4 seconds and shares one label between the
+live assistant message and status bar. Timers stop on cancellation/completion and
+pause during approval. Reduced-motion preferences disable spinner animation.
