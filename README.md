@@ -18,19 +18,28 @@ Alternatively, install with Python 3.14+: `python -m pip install -e .`, build th
 and launch with `python -m autopilot.server`. Autopilot is web-only; terminal chat
 and console commands are not included.
 
-Set `AUTOPILOT_MODEL` to an OpenAI model available to your account.
+Set `AUTOPILOT_MODEL` to an OpenAI model available to your account. For a reasoning model
+(gpt-5 family, o-series) also set `AUTOPILOT_REASONING_EFFORT` (`none` to `xhigh`) and a larger
+`AUTOPILOT_MAX_TOKENS` (it includes hidden reasoning); the composer's **Thinking** menu changes
+the effort per message. On `api.openai.com` these models use the Responses API, the only OpenAI
+API that combines reasoning with tools and streams reasoning summaries.
 Use `AUTOPILOT_WORKSPACE=/path/to/project` to choose the tool workspace and
 `AUTOPILOT_PORT=8765` to choose the server port. The default OpenAI endpoint is
 `https://api.openai.com/v1`; keys are read from the environment.
 
 ## Web workspace
 
-Open the URL printed on startup. It includes a random access token in the fragment;
-the UI removes the fragment immediately and keeps the token in session storage.
-A bare URL shows a token entry form. The server binds only to `127.0.0.1`, defaults to
+Open the URL printed on startup. The chat connects automatically, with no local
+access token or sign-in screen. The server binds only to `127.0.0.1`, defaults to
 port **8765**, and chooses the next free port if needed. Keep this terminal running.
-The OpenAI API key remains on the server and is read from your environment.
+The OpenAI API key remains on the server. Set `OPENAI_API_KEY` in the workspace
+`.env` file or export it in the backend terminal. Exported environment variables take
+precedence over `.env`; restart the backend after changing credentials.
 An API key and access to the selected OpenAI model are required for responses.
+
+While a response runs, the working verb is followed by a timer and an output token count that
+climbs as the model writes (`Pondering (12s · ↓ 1.2k tokens)`). Each finished response ends
+with a summary line: `✻ Worked for 6m 36s · 4 tool calls · ↓ 3.2k tokens · done 3:41 PM`.
 
 The workspace includes streaming Markdown, highlighted/copyable code, collapsible
 thinking and tool calls, exact command/diff approvals, cancellation, model connection
@@ -43,7 +52,7 @@ in milestone 10. Permissions remain controlled by server configuration.
 
 For frontend development, run `python -m autopilot.server` and
 `npm run dev --prefix autopilot/ui` in another terminal. Vite proxies `/api` to that
-backend; open its printed loopback URL and enter the backend token. The production
+backend; open the Vite URL and the frontend connects automatically. The production
 build is served by FastAPI and included in Python packages built after the UI build.
 All frontend assets are local; no CDN fonts, remote images or analytics are loaded.
 Raw HTML in Markdown is disabled and the server applies a restrictive CSP.
@@ -53,7 +62,7 @@ Raw HTML in Markdown is disabled and the server applies a restrictive CSP.
 Copy [examples/config.toml](examples/config.toml) to `~/.autopilot/config.toml` or
 `.harness/config.toml` in your workspace. Precedence: defaults, user file, workspace
 file, `AUTOPILOT_*` environment variables. Configuration uses a
-`[harness]` table. The legacy SDK's `.env` configuration remains supported separately.
+`[harness]` table. The backend also loads the workspace `.env` file without overriding exported environment variables.
 
 Chats and ordered event traces are stored in `~/.autopilot/history.sqlite3` by default.
 Override with `AUTOPILOT_DATABASE`. These files contain conversation
@@ -78,7 +87,7 @@ Also working: the iterative tool loop, file tools, bash with persistent cwd and 
 background jobs, approvals, permission rules, redacted JSONL audit, token/cost budgets,
 parallel reads and subprocess cancellation.
 
-Also working: the authenticated local FastAPI server and responsive React UI with SSE,
+Also working: the local FastAPI server and responsive React UI with SSE,
 Markdown/code rendering, thinking blocks, tool cards, approvals, stop, export, model
 switching, search by conversation title, dark/light themes and edit/regenerate branches.
 The transcript is virtualized and tested with 520 messages. While a response is active,

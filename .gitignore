@@ -15,3 +15,16 @@ wheels/
 # Environment
 .env
 logs/
+autopilot/memory/store.db
+.pytest_cache
+
+# Frontend
+node_modules/
+
+# Skill store (local, per-machine learned skills)
+skills_store/
+
+# Cache
+.mypy_cache/
+.ruff_cache/
+.coverage

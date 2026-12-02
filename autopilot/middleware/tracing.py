@@ -1,51 +1,31 @@
-import settings
 from langfuse import Langfuse
-from typing import Literal, Union
 
-from langfuse._client.constants import (
-    ObservationTypeGenerationLike,
-    ObservationTypeSpanLike,
-)
+from autopilot import config
 from autopilot.middleware.base import (
     BaseMiddleware,
     MiddlewareContext,
 )
 
-TRACE_CONFIG = {
-    "public_key": settings.langfuse_public_key,
-    "secret_key": settings.langfuse_secret_key,
-    "host": settings.langfuse_host,
-}
 
-langfuse = Langfuse(**TRACE_CONFIG)
+_langfuse: Langfuse | None = None
 
-# For adding context to langfuse span read:
-# https://langfuse.com/docs/observability/features/observation-types
 
-ObservationTypeGenerationLike = Literal[
-    "generation",
-    "embedding",
-]
+def _get_client() -> Langfuse:
+    global _langfuse
+    if _langfuse is None:
+        _langfuse = Langfuse(
+            public_key=config.langfuse_public_key,
+            secret_key=config.langfuse_secret_key,
+            host=config.langfuse_host,
+        )
+    return _langfuse
 
-ObservationTypeSpanLike = Literal[
-    "span",
-    "agent",
-    "tool",
-    "chain",
-    "retriever",
-    "evaluator",
-    "guardrail",
-]
-
-ObservationType = Union[
-    ObservationTypeGenerationLike,
-    ObservationTypeSpanLike,
-]
 
 class TracingMiddleware(BaseMiddleware):
-
     async def on_start(self, ctx: MiddlewareContext) -> None:
-        observation = langfuse.start_observation(
+        if not config.tracing_enabled:
+            return
+        observation = _get_client().start_observation(
             name=ctx.provider,
             as_type='generation',
             input=ctx.messages,
@@ -67,7 +47,5 @@ class TracingMiddleware(BaseMiddleware):
                 status_message=str(ctx.error),
             )
         else:
-            observation.update(
-                output=ctx.result,
-            )
+            observation.update(output=ctx.result)
         observation.end()

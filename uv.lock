@@ -116,7 +116,10 @@ source = { editable = "." }
 dependencies = [
     { name = "fastapi" },
     { name = "httpx" },
+    { name = "httpx2" },
+    { name = "jsonschema" },
     { name = "langfuse" },
+    { name = "mcp" },
     { name = "openai" },
     { name = "openai-agents" },
     { name = "pydantic" },
@@ -139,7 +142,10 @@ dev = [
 requires-dist = [
     { name = "fastapi", specifier = ">=0.140.8" },
     { name = "httpx", specifier = ">=0.28.1" },
+    { name = "httpx2", specifier = ">=2.5,<3" },
+    { name = "jsonschema", specifier = ">=4.20" },
     { name = "langfuse", specifier = ">=4.14.0" },
+    { name = "mcp", specifier = ">=2.0,<3" },
     { name = "openai", specifier = ">=2.45.0" },
     { name = "openai-agents", specifier = ">=0.20.0" },
     { name = "pydantic", specifier = ">=2.13.4" },

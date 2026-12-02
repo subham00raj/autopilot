@@ -1,4 +1,4 @@
-from logger import get_logger
+from autopilot.logger import get_logger
 from autopilot.middleware.base import (
     BaseMiddleware,
     MiddlewareContext,

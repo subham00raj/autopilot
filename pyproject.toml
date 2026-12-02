@@ -7,6 +7,9 @@ requires-python = ">=3.14"
 dependencies = [
     "fastapi>=0.140.8",
     "httpx>=0.28.1",
+    "httpx2>=2.5,<3",
+    "mcp>=2.0,<3",
+    "jsonschema>=4.20",
     "langfuse>=4.14.0",
     "openai>=2.45.0",
     "openai-agents>=0.20.0",
@@ -49,7 +52,7 @@ select = ["E4", "E7", "E9", "F", "I"]
 [tool.mypy]
 python_version = "3.14"
 strict = true
-files = ["autopilot/core", "autopilot/providers", "autopilot/settings.py", "autopilot/memory/store.py", "autopilot/tools", "autopilot/sandbox", "autopilot/server"]
+files = ["autopilot/core", "autopilot/providers", "autopilot/settings.py", "autopilot/memory/store.py", "autopilot/tools", "autopilot/sandbox", "autopilot/server", "autopilot/mcp"]
 
 [[tool.mypy.overrides]]
 module = "tiktoken"
@@ -62,3 +65,7 @@ follow_imports = "silent"
 
 [tool.setuptools.package-data]
 autopilot = ["ui/dist/**/*", "ui/dist/*"]
+
+[[tool.mypy.overrides]]
+module = ["jsonschema", "jsonschema.*"]
+ignore_missing_imports = true

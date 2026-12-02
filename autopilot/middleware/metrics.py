@@ -1,5 +1,5 @@
 import time
-from logger import get_logger
+from autopilot.logger import get_logger
 from autopilot.middleware.base import (
     BaseMiddleware,
     MiddlewareContext,
@@ -25,5 +25,4 @@ class MetricsMiddleware(BaseMiddleware):
         self.total_latency[key] = self.total_latency.get(key, 0.0) + elapsed
         if ctx.error is not None:
             self.error_count[key] = self.error_count.get(key, 0) + 1
-        print()
         logger.info("[%s] %s took %.3fs", key, ctx.method, elapsed)

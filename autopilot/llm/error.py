@@ -1,10 +1,30 @@
-from contextlib import asynccontextmanager
-from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager, contextmanager
+from collections.abc import AsyncGenerator, Generator
 from autopilot.llm.exception import (
     ModelError,
     ModelProviderError,
     ModelRateLimitError
 )
+
+
+def _map_error(
+    e: Exception,
+    model: str,
+    rate_limit_exc: type[Exception],
+    connection_exc: type[Exception],
+    status_exc: type[Exception],
+) -> ModelError:
+    if isinstance(e, rate_limit_exc):
+        return ModelRateLimitError(message=str(e), model=model)
+    if isinstance(e, connection_exc):
+        return ModelProviderError(message=str(e), model=model)
+    if isinstance(e, status_exc):
+        return ModelProviderError(
+            message=str(e),
+            status_code=getattr(e, "status_code", 502),
+            model=model,
+        )
+    return ModelProviderError(message=str(e), model=model)
 
 
 @asynccontextmanager
@@ -36,24 +56,21 @@ async def normalize_error(
         # Already one of ours (e.g. raised deliberately mid-stream) —
         # don't re-wrap it.
         raise
-    except rate_limit_exc as e:
-        raise ModelRateLimitError(
-            message=str(e),
-            model=model,
-        ) from e
-    except connection_exc as e:
-        raise ModelProviderError(
-            message=str(e),
-            model=model,
-        ) from e
-    except status_exc as e:
-        raise ModelProviderError(
-            message=str(e),
-            status_code=getattr(e, "status_code", 502),
-            model=model,
-        ) from e
-    except Exception as e:
-        raise ModelProviderError(
-            message=str(e),
-            model=model,
-        ) from e
+    except (rate_limit_exc, connection_exc, status_exc, Exception) as e:
+        raise _map_error(e, model, rate_limit_exc, connection_exc, status_exc) from e
+
+
+@contextmanager
+def normalize_error_sync(
+    model: str,
+    rate_limit_exc: type[Exception],
+    connection_exc: type[Exception],
+    status_exc: type[Exception],
+) -> Generator[None, None, None]:
+    """Sync counterpart of `normalize_error`, for the sync `invoke`/`stream` API."""
+    try:
+        yield
+    except ModelError:
+        raise
+    except (rate_limit_exc, connection_exc, status_exc, Exception) as e:
+        raise _map_error(e, model, rate_limit_exc, connection_exc, status_exc) from e

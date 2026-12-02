@@ -1,5 +1,7 @@
-from contextlib import AsyncExitStack, asynccontextmanager
-from collections.abc import AsyncGenerator, AsyncIterator
+import asyncio
+
+from contextlib import AsyncExitStack, asynccontextmanager, contextmanager
+from collections.abc import AsyncGenerator, AsyncIterator, Generator, Iterator
 from typing import Any, Literal, TypeVar, overload
 from pydantic import BaseModel
 from autopilot.middleware.base import BaseMiddleware, MiddlewareContext
@@ -7,12 +9,8 @@ from autopilot.middleware.base import BaseMiddleware, MiddlewareContext
 T = TypeVar("T", bound=BaseModel)
 
 
-class Message(BaseModel):
-    role: Literal["system", "user", "assistant", "tool"]
-    content: str
-
-
-ChatInput = str | list[Message]
+from autopilot.llm.message import AssistantMessage, ChatInput, ChatMessage as Message
+from autopilot.llm.tools import ToolLike
 
 
 class BaseChatModel:
@@ -48,29 +46,6 @@ class BaseChatModel:
         if self.api_key is None:
             raise ValueError("API key must be provided.")
 
-    def _error_boundary(self):
-        raise NotImplementedError
-
-    @asynccontextmanager
-    async def _run_middlewares(
-        self,
-        method: str,
-        messages: "ChatInput",
-        params: dict[str, Any],
-    ) -> AsyncGenerator[MiddlewareContext, None]:
-        """Runs `ainvoke`/`astream` through the configured middleware stack."""
-        ctx = MiddlewareContext(
-            provider=self.provider,
-            model=self.model,
-            method=method,
-            messages=messages,
-            params=params,
-        )
-        async with AsyncExitStack() as stack:
-            for middleware in self.middlewares:
-                await stack.enter_async_context(middleware(ctx))
-            yield ctx
-
     @property
     def provider(self) -> str:
         """Return the model provider name."""
@@ -89,8 +64,9 @@ class BaseChatModel:
         self,
         messages: ChatInput,
         output_format: None = None,
+        tools: list[ToolLike] | None = None,
         **kwargs: Any,
-    ) -> str:
+    ) -> AssistantMessage:
         ...
 
     @overload
@@ -98,6 +74,7 @@ class BaseChatModel:
         self,
         messages: ChatInput,
         output_format: type[T],
+        tools: list[ToolLike] | None = None,
         **kwargs: Any,
     ) -> T:
         ...
@@ -106,14 +83,128 @@ class BaseChatModel:
         self,
         messages: ChatInput,
         output_format: type[T] | None = None,
+        tools: list[ToolLike] | None = None,
         **kwargs: Any,
-    ) -> T | str:
+    ) -> T | AssistantMessage:
         raise NotImplementedError
 
     async def astream(
         self,
         messages: ChatInput,
         output_format: type[T] | None = None,
+        tools: list[ToolLike] | None = None,
         **kwargs: Any,
     ) -> AsyncIterator[str]:
         raise NotImplementedError
+
+    @overload
+    def invoke(
+        self,
+        messages: ChatInput,
+        output_format: None = None,
+        tools: list[ToolLike] | None = None,
+        **kwargs: Any,
+    ) -> AssistantMessage:
+        ...
+
+    @overload
+    def invoke(
+        self,
+        messages: ChatInput,
+        output_format: type[T],
+        tools: list[ToolLike] | None = None,
+        **kwargs: Any,
+    ) -> T:
+        ...
+
+    def invoke(
+        self,
+        messages: ChatInput,
+        output_format: type[T] | None = None,
+        tools: list[ToolLike] | None = None,
+        **kwargs: Any,
+    ) -> T | AssistantMessage:
+        """Sync counterpart of `ainvoke`."""
+        raise NotImplementedError
+
+    def stream(
+        self,
+        messages: ChatInput,
+        output_format: type[T] | None = None,
+        tools: list[ToolLike] | None = None,
+        **kwargs: Any,
+    ) -> Iterator[str]:
+        """Sync counterpart of `astream`."""
+        raise NotImplementedError
+
+    def _error_boundary(self):
+        """Async context manager mapping provider SDK errors to `ModelError`."""
+        raise NotImplementedError
+
+    def _error_boundary_sync(self):
+        """Sync counterpart of `_error_boundary`, used by `invoke`/`stream`."""
+        raise NotImplementedError
+
+    @asynccontextmanager
+    async def _run_amiddlewares(
+        self,
+        method: str,
+        messages: "ChatInput",
+        params: dict[str, Any],
+    ) -> AsyncGenerator[MiddlewareContext, None]:
+
+        ctx = MiddlewareContext(
+            provider=self.provider,
+            model=self.model,
+            method=method,
+            messages=messages,
+            params=params,
+        )
+        async with AsyncExitStack() as stack:
+            for middleware in self.middlewares:
+                await stack.enter_async_context(middleware(ctx))
+            yield ctx
+
+    @contextmanager
+    def _run_middlewares_sync(
+        self,
+        method: str,
+        messages: "ChatInput",
+        params: dict[str, Any],
+    ) -> Generator[MiddlewareContext, None, None]:
+        """Sync counterpart of `_run_amiddlewares`.
+
+        Middleware hooks are async-only (see `BaseMiddleware`), so each
+        hook is driven through `asyncio.run` here rather than entering
+        `middleware(ctx)` as a context manager (it only implements
+        `__aenter__`/`__aexit__`, not the sync protocol).
+        """
+        if self.middlewares:
+            try:
+                asyncio.get_running_loop()
+            except RuntimeError:
+                pass
+            else:
+                raise RuntimeError(
+                    "Sync invoke()/stream() with middlewares configured cannot "
+                    "be called from inside a running event loop (middleware "
+                    "hooks are async-only). Use ainvoke()/astream() instead."
+                )
+
+        ctx = MiddlewareContext(
+            provider=self.provider,
+            model=self.model,
+            method=method,
+            messages=messages,
+            params=params,
+        )
+        for middleware in self.middlewares:
+            asyncio.run(middleware.on_start(ctx))
+        try:
+            yield ctx
+        except Exception as e:
+            ctx.error = e
+            raise
+        finally:
+            for middleware in reversed(self.middlewares):
+                asyncio.run(middleware.on_end(ctx))
