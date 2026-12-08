@@ -38,6 +38,10 @@ class ToolRegistry:
         self._tools[name] = func
         return func
 
+    def unregister(self, name: str) -> None:
+        """Remove a tool by name (no-op if it is not registered)."""
+        self._tools.pop(name, None)
+
     def get(self, name: str) -> Callable[..., Any]:
         try:
             return self._tools[name]
@@ -75,6 +79,12 @@ class ToolRegistry:
 
         if not isinstance(raw, dict):
             raise ValueError(f"arguments for tool '{name}' must decode to a JSON object")
+
+        # Tools defined by a JSON Schema (e.g. MCP tools) bring their own validator
+        # instead of a Pydantic model built from a Python signature.
+        validator = getattr(self.get(name), "_tool_validator", None)
+        if validator is not None:
+            return cast(dict[str, Any], validator(raw))
 
         model = self.args_model(name)
         validated = model.model_validate(raw, strict=True)

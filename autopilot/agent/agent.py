@@ -356,6 +356,12 @@ class Agent:
 if __name__ == "__main__":
     from autopilot.tools import tool
     from autopilot.llm.openai.chat import ChatOpenAI
+    from rich.console import Console, Group
+    from rich.live import Live
+    from rich.markdown import Markdown
+    from rich.spinner import Spinner
+    from rich.table import Table
+    from rich.text import Text
 
     @tool
     def add(a: float, b: float) -> float:
@@ -363,26 +369,91 @@ if __name__ == "__main__":
         return a + b
 
     async def stream_run(agent: Agent, prompt: str, history=None):
-        """Stream one run, print events live, return the final AgentResult."""
+        """Live activity timeline: thinking lines, tool calls under them, then the answer."""
+        console = Console()
+        rows: list[dict] = []       # timeline entries, in order
+        pending: list[dict] = []    # tool rows still waiting for a result
+        answer = ""
         final = None
-        async for event in agent.astream(prompt, history=history):
-            if event.type == "status":
-                print(f"\n[{event.content}...]", flush=True)
-            elif event.type == "reasoning_step":
-                print(f"\n  • {event.content}", flush=True)
-            elif event.type == "reasoning_done":
-                print(f"\n[Thought for {event.data['seconds']}s]", flush=True)
-            elif event.type == "text":
-                print(event.content, end="", flush=True)
-            elif event.type == "tool_call_start":
-                print(f"\n[calling tool: {event.tool_name}]", flush=True)
-            elif event.type == "tool_call_done":
-                print(f"[tool ready: {event.tool_name}({event.arguments})]", flush=True)
-            elif event.type == "tool_result":
-                print(f"[tool_result] {event.data.content}", flush=True)
-            elif event.type == "agent_completed":
-                final = event.data
-                print(f"\n\n[done] {final.iterations} iteration(s), status={final.status}\n")
+        started = time.monotonic()
+        seconds = None              # set once the work is over
+        working = Spinner("dots", style="cyan")
+
+        def line(mark, body: Text, indent: int):
+            grid = Table.grid(padding=(0, 1))
+            grid.add_column(width=indent + 1, justify="right")
+            grid.add_column(overflow="fold")
+            grid.add_row(mark, body)
+            return grid
+
+        def short(value, limit=80) -> str:
+            text = " ".join(str(value).split())
+            return text if len(text) <= limit else text[: limit - 1] + "…"
+
+        def render():
+            parts = []
+            if seconds is None:
+                elapsed = int(time.monotonic() - started)
+                parts.append(line(working, Text(f"Thinking… {elapsed}s", style="bold"), 0))
+            else:
+                parts.append(Text(f"▾ Thought for {seconds}s", style="bold dim"))
+            for row in rows:
+                if row["kind"] == "thought":
+                    parts.append(line("•", Text(row["text"], style="dim"), 2))
+                    continue
+                body = Text(row["name"], style="bold")
+                body.append(f"  {short(row['args'])}", style="dim")
+                if row["result"] is not None:
+                    body.append(f"\n→ {short(row['result'])}", style="dim" if row["ok"] else "red")
+                    mark = Text("✓" if row["ok"] else "✗", style="green" if row["ok"] else "red")
+                else:
+                    mark = row["spinner"]
+                parts.append(line(mark, body, 6))
+            if answer:
+                parts.append(Text(""))
+                parts.append(Markdown(answer))
+            return Group(*parts)
+
+        def stop_clock() -> None:
+            nonlocal seconds
+            if seconds is None:
+                seconds = max(1, round(time.monotonic() - started))
+
+        try:
+            with Live(console=console, get_renderable=render, refresh_per_second=12, transient=True):
+                async for event in agent.astream(prompt, history=history):
+                    if event.type == "reasoning_step":
+                        seconds = None
+                        rows.append({"kind": "thought", "text": event.content})
+                    elif event.type == "text":
+                        stop_clock()
+                        answer += event.content
+                    elif event.type == "tool_call_done":
+                        seconds = None
+                        if answer.strip():  # text before a tool call is narration, not the answer
+                            rows.append({"kind": "thought", "text": answer.strip()})
+                        answer = ""
+                        row = {"kind": "tool", "name": event.tool_name, "args": event.arguments,
+                               "result": None, "ok": True, "spinner": Spinner("dots", style="cyan")}
+                        rows.append(row)
+                        pending.append(row)
+                    elif event.type == "tool_result" and pending:
+                        row = pending.pop(0)  # results arrive in call order
+                        result = event.data.content
+                        row["result"] = result
+                        row["ok"] = not (
+                            result.startswith(("Error executing tool", "Invalid call to"))
+                            or result.endswith("was rejected by the reviewer.")
+                        )
+                    elif event.type == "agent_completed":
+                        stop_clock()
+                        final = event.data
+        finally:
+            # Print the finished timeline once, in full (also after an error).
+            stop_clock()
+            for row in pending:
+                row["result"], row["ok"] = "no result", False
+            console.print(render())
         return final
 
     async def main() -> None:
