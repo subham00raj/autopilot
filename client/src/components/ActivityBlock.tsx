@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from "motion/react";
-import { Check, ChevronDown, Clock, Wrench } from "lucide-react";
+import { ChevronDown, Clock, Wrench } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { prettyJson, prettyToolName } from "../turns";
 import type { Activity, Step } from "../types";
@@ -109,11 +109,6 @@ export default function ActivityBlock({ activity, active, startedAt, thinkMs }: 
                   ) : (
                     <ToolRow key={item.step.id} step={item.step} />
                   ),
-                )}
-                {!active && (
-                  <Row icon={<Check size={13} />}>
-                    <span className="act-text">Done</span>
-                  </Row>
                 )}
               </ol>
             </div>
