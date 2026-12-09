@@ -174,7 +174,9 @@ AUTOPILOT_DEV_AUTH=1 python -m autopilot.chatbot serve   # HTTP API on 127.0.0.1
 
 HTTP API: `POST /v1/sessions`, `GET /v1/sessions`, `GET /v1/sessions/{id}/messages`,
 `DELETE /v1/sessions/{id}`, `POST /v1/sessions/{id}/chat` (Server-Sent Events:
-`thinking`, `text`, `tool_call`, `tool_result`, `done` / `error`), `GET /healthz`.
+`thinking`, `text`, `tool_call`, `approval_request` / `approval_result`, `tool_result`,
+`done` / `error`), `POST /v1/sessions/{id}/approvals/{approval_id}` (`{"decision":
+"approve" | "deny" | "always"}`), `GET /healthz`.
 
 ### Storage: PostgreSQL
 
@@ -201,7 +203,10 @@ Production checklist:
 - Authenticate with JWTs: `AUTOPILOT_JWT_SECRET` (plus optional `AUTOPILOT_JWT_AUDIENCE`,
   `AUTOPILOT_JWT_ISSUER`); the `sub` claim is the user id. Never enable
   `AUTOPILOT_DEV_AUTH` in production.
-- MCP tools that change data are refused over HTTP unless `AUTOPILOT_ALLOW_WRITE_TOOLS=1`.
+- MCP tools that change data (not marked read-only) wait for the user: the web UI shows an
+  approval card with the exact arguments (Deny / Allow once / Always allow in this chat).
+  Unanswered requests are denied after `AUTOPILOT_APPROVAL_TIMEOUT` seconds. "Always allow"
+  lasts for the session until the API restarts. `AUTOPILOT_ALLOW_WRITE_TOOLS=1` skips asking.
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
@@ -209,6 +214,9 @@ Production checklist:
 | `AUTOPILOT_DATABASE_URL` | unset (in-process) | Postgres DSN |
 | `AUTOPILOT_MCP_CONFIG` | `mcp.json` | MCP servers file; empty disables |
 | `AUTOPILOT_HISTORY_MESSAGES` / `AUTOPILOT_HISTORY_CHARS` | `40` / `60000` | Conversation window |
-| `AUTOPILOT_ALLOW_WRITE_TOOLS` | off | Allow non read-only MCP tools over HTTP |
+| `AUTOPILOT_ALLOW_WRITE_TOOLS` | off | Allow non read-only MCP tools without asking |
+| `AUTOPILOT_APPROVAL_TIMEOUT` | 300 | Seconds to wait for an approval before denying |
+| `AUTOPILOT_TOOL_TIMEOUT` | 30 | Seconds each tool-call attempt may take |
+| `AUTOPILOT_TOOL_RETRIES` | 1 | Extra attempts for read-only tools (tools that change data are never retried) |
 | `AUTOPILOT_CORS_ORIGINS` | none | Comma-separated allowed origins |
 

@@ -21,8 +21,9 @@
   --radius: 12px;
   --radius-lg: 20px;
   --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
-  --sidebar: 260px;
-  --column: 720px;
+  --sidebar: 268px;
+  --sidebar-rail: 56px;
+  --column: 860px;
 
   font-family: var(--sans);
   font-size: 15px;
@@ -78,6 +79,11 @@ button {
   grid-template-rows: minmax(0, 1fr);
   height: 100%;
   overflow: hidden;
+  transition: grid-template-columns 0.25s var(--ease);
+}
+
+.app.sidebar-collapsed {
+  grid-template-columns: var(--sidebar-rail) 1fr;
 }
 
 .main {
@@ -112,9 +118,10 @@ button {
   display: flex;
   flex-direction: column;
   min-height: 0;
-  padding: 14px 10px 10px;
+  padding: 10px 10px 8px;
   background: var(--panel);
   border-right: 1px solid var(--line);
+  overflow: hidden;
   z-index: 30;
 }
 
@@ -122,40 +129,45 @@ button {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  height: 36px;
-  padding: 0 8px;
-  margin-bottom: 14px;
+  gap: 8px;
+  height: 40px;
+  padding: 0 2px 0 10px;
+  margin-bottom: 10px;
 }
 
 .wordmark {
   font-family: var(--serif);
-  font-size: 19px;
+  font-size: 20px;
   font-weight: 500;
-  letter-spacing: -0.01em;
+  letter-spacing: -0.015em;
+  white-space: nowrap;
 }
 
-.nav-item {
+.new-chat {
   display: flex;
   align-items: center;
   gap: 10px;
-  height: 36px;
+  height: 38px;
   padding: 0 8px;
   border-radius: var(--radius-sm);
   font-size: 14px;
   font-weight: 500;
+  color: var(--ink);
   text-align: left;
+  white-space: nowrap;
   transition: background 0.15s;
 }
 
-.nav-item:hover {
+.new-chat:hover {
   background: var(--hover);
 }
 
 .new-chat-icon {
   display: grid;
+  flex: none;
   place-items: center;
-  width: 22px;
-  height: 22px;
+  width: 24px;
+  height: 24px;
   border-radius: 50%;
   background: var(--ink);
   color: var(--bg);
@@ -170,17 +182,18 @@ button {
   display: flex;
   align-items: center;
   gap: 8px;
-  height: 34px;
-  margin-top: 4px;
-  padding: 0 8px;
+  height: 36px;
+  margin: 6px 0 4px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
   border-radius: var(--radius-sm);
+  background: var(--bg);
   color: var(--muted);
-  transition: background 0.15s;
+  transition: border-color 0.15s;
 }
 
-.search:hover,
 .search:focus-within {
-  background: var(--hover);
+  border-color: #d6d6d4;
 }
 
 .search input {
@@ -207,25 +220,53 @@ button {
   color: var(--ink-2);
 }
 
+/* Collapsed sidebar: a column of icon buttons. */
+.rail-btn {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 38px;
+  margin-top: 4px;
+  border-radius: var(--radius-sm);
+  color: var(--ink-2);
+  transition: background 0.15s;
+}
+
+.rail-btn:hover {
+  background: var(--hover);
+}
+
 .sidebar-label {
-  padding: 20px 8px 6px;
-  font-size: 12px;
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 14px 10px 4px;
+  background: var(--panel);
+  font-size: 11.5px;
   font-weight: 500;
+  letter-spacing: 0.02em;
   color: var(--muted);
 }
 
 .session-list {
   flex: 1;
   min-height: 0;
+  margin: 0 -4px;
+  padding: 0 4px 8px;
   overflow-y: auto;
   scrollbar-width: thin;
   scrollbar-color: var(--line) transparent;
+}
+
+.session-group + .session-group .sidebar-label {
+  padding-top: 18px;
 }
 
 .session {
   position: relative;
   display: flex;
   align-items: center;
+  margin: 1px 0;
   border-radius: var(--radius-sm);
   overflow: hidden;
 }
@@ -234,15 +275,15 @@ button {
   position: absolute;
   inset: 0;
   border-radius: var(--radius-sm);
-  background: #ececeb;
+  background: #ebebea;
 }
 
 .session-main {
   position: relative;
   flex: 1;
   min-width: 0;
-  height: 32px;
-  padding: 0 8px;
+  height: 34px;
+  padding: 0 10px;
   border-radius: var(--radius-sm);
   font-size: 13.5px;
   color: var(--ink-2);
@@ -253,19 +294,26 @@ button {
   transition: background 0.15s, color 0.15s;
 }
 
+/* Fade the title out under the hover tools instead of cutting it. */
+.session:hover .session-main,
+.session:focus-within .session-main {
+  mask-image: linear-gradient(to right, #000 calc(100% - 64px), transparent calc(100% - 40px));
+}
+
 .session:not(.is-active) .session-main:hover {
   background: var(--hover);
 }
 
 .session.is-active .session-main {
   color: var(--ink);
+  font-weight: 500;
 }
 
 .session-tools,
 .session-confirm {
-  position: relative;
+  position: absolute;
+  right: 4px;
   flex: none;
-  margin-right: 4px;
 }
 
 .session-tools {
@@ -283,8 +331,8 @@ button {
 .session-tool {
   display: grid;
   place-items: center;
-  width: 24px;
-  height: 24px;
+  width: 26px;
+  height: 26px;
   border-radius: 6px;
   color: var(--muted);
   transition: color 0.15s, background 0.15s;
@@ -292,15 +340,15 @@ button {
 
 .session-tool:hover {
   color: var(--ink);
-  background: rgb(0 0 0 / 0.05);
+  background: rgb(0 0 0 / 0.06);
 }
 
 .session-rename {
   position: relative;
   flex: 1;
   min-width: 0;
-  height: 32px;
-  padding: 0 8px;
+  height: 34px;
+  padding: 0 10px;
   border: 1px solid #d6d6d4;
   border-radius: var(--radius-sm);
   outline: 0;
@@ -309,23 +357,23 @@ button {
 }
 
 .session-confirm {
-  height: 22px;
-  padding: 0 8px;
+  height: 24px;
+  padding: 0 10px;
   border-radius: 6px;
-  background: var(--ink);
-  color: var(--bg);
-  font-size: 11.5px;
+  background: var(--bad);
+  color: #fff;
+  font-size: 12px;
   font-weight: 500;
 }
 
 .session-skeleton {
   height: 14px;
-  margin: 12px 8px;
+  margin: 12px 10px;
   border-radius: 4px;
 }
 
 .session-empty {
-  margin: 4px 8px;
+  margin: 14px 10px;
   font-size: 13px;
   color: var(--muted);
 }
@@ -333,30 +381,68 @@ button {
 .sidebar-foot {
   display: flex;
   align-items: center;
-  gap: 8px;
-  height: 40px;
-  padding: 0 8px;
-  margin-top: 6px;
+  gap: 10px;
+  min-height: 52px;
+  padding: 8px 6px 2px;
   border-top: 1px solid var(--line);
 }
 
-.user-input {
+.avatar {
+  position: relative;
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: var(--ink);
+  color: var(--bg);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+.avatar-dot {
+  position: absolute;
+  right: -1px;
+  bottom: -1px;
+  width: 10px;
+  height: 10px;
+  border: 2px solid var(--panel);
+  border-radius: 50%;
+}
+
+.foot-text {
+  display: flex;
   flex: 1;
+  flex-direction: column;
   min-width: 0;
-  padding: 4px 6px;
+}
+
+.user-input {
+  width: 100%;
+  min-width: 0;
+  padding: 1px 6px;
   margin-left: -6px;
   border: 0;
   border-radius: 6px;
   outline: 0;
   background: transparent;
-  font-size: 13px;
-  color: var(--ink-2);
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--ink);
+  text-overflow: ellipsis;
   transition: background 0.15s;
 }
 
 .user-input:hover,
 .user-input:focus {
   background: var(--hover);
+}
+
+.foot-status {
+  font-size: 12px;
+  color: var(--muted);
 }
 
 .dot {
@@ -376,6 +462,36 @@ button {
 
 .dot-idle {
   background: var(--faint);
+}
+
+/* Desktop collapsed: icons only. */
+.sidebar.is-collapsed {
+  align-items: center;
+  padding-left: 8px;
+  padding-right: 8px;
+}
+
+.sidebar.is-collapsed .wordmark,
+.sidebar.is-collapsed .sidebar-text,
+.sidebar.is-collapsed .session-list {
+  display: none;
+}
+
+.sidebar.is-collapsed .sidebar-head {
+  justify-content: center;
+  padding: 0;
+}
+
+.sidebar.is-collapsed .new-chat {
+  justify-content: center;
+  width: 40px;
+  padding: 0;
+}
+
+.sidebar.is-collapsed .sidebar-foot {
+  margin-top: auto;
+  padding: 8px 0 2px;
+  border-top: 0;
 }
 
 /* ---------------------------------------------------------------- top bar */
@@ -412,7 +528,7 @@ button {
 .thread {
   display: flex;
   flex-direction: column;
-  gap: 28px;
+  gap: 24px;
   max-width: var(--column);
   margin: 0 auto;
   padding: 16px 24px 32px;
@@ -556,8 +672,8 @@ button {
 
 .md {
   font-family: var(--serif);
-  font-size: 17px;
-  line-height: 1.7;
+  font-size: 16px;
+  line-height: 1.6;
   color: var(--ink);
   overflow-wrap: anywhere;
 }
@@ -593,7 +709,7 @@ button {
 .md h2,
 .md h3,
 .md h4 {
-  margin: 1.4em 0 0.4em;
+  margin: 1.1em 0 0.35em;
   font-weight: 600;
   line-height: 1.3;
 }
@@ -613,7 +729,7 @@ button {
 .md p,
 .md ul,
 .md ol {
-  margin: 0.75em 0;
+  margin: 0.5em 0;
 }
 
 .md ul,
@@ -622,7 +738,11 @@ button {
 }
 
 .md li + li {
-  margin-top: 0.3em;
+  margin-top: 0.15em;
+}
+
+.md li > p {
+  margin: 0.25em 0;
 }
 
 .md a {
@@ -648,7 +768,7 @@ button {
 }
 
 .md pre {
-  margin: 1em 0;
+  margin: 0.75em 0;
   padding: 14px 16px;
   border: 1px solid var(--line);
   border-radius: var(--radius);
@@ -665,7 +785,7 @@ button {
 }
 
 .md blockquote {
-  margin: 1em 0;
+  margin: 0.75em 0;
   padding-left: 14px;
   border-left: 2px solid var(--line);
   color: var(--ink-2);
@@ -673,7 +793,7 @@ button {
 
 .md table {
   width: 100%;
-  margin: 1em 0;
+  margin: 0.75em 0;
   border-collapse: collapse;
   font-family: var(--sans);
   font-size: 14px;
@@ -691,9 +811,81 @@ button {
 }
 
 .md hr {
-  margin: 1.6em 0;
+  margin: 1.2em 0;
   border: 0;
   border-top: 1px solid var(--line);
+}
+
+/* Preview / Source card for HTML, SVG and Markdown blocks in a reply. */
+.preview-block {
+  margin: 1em 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+  overflow: hidden;
+}
+
+.preview-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px 6px 14px;
+  border-bottom: 1px solid var(--line);
+  font-family: var(--sans);
+  font-size: 13px;
+}
+
+.preview-label {
+  color: var(--muted);
+  font-weight: 500;
+}
+
+.preview-tabs {
+  display: inline-flex;
+  margin-left: auto;
+  padding: 2px;
+  border-radius: 7px;
+  background: var(--fill);
+}
+
+.preview-tab {
+  padding: 3px 10px;
+  border-radius: 5px;
+  color: var(--muted);
+  font-size: 12.5px;
+  transition: color 0.15s, background 0.15s;
+}
+
+.preview-tab:not(:disabled):hover {
+  color: var(--ink);
+}
+
+.preview-tab.is-active {
+  background: var(--panel);
+  color: var(--ink);
+}
+
+.preview-tab:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.preview-frame {
+  display: block;
+  width: 100%;
+  border: 0;
+  /* Most model-written pages assume a white page. */
+  background: #fff;
+}
+
+.preview-md {
+  padding: 4px 16px;
+}
+
+.md .preview-source {
+  margin: 0;
+  border: 0;
+  border-radius: 0;
 }
 
 /* ---------------------------------------------------------------- activity */
@@ -803,6 +995,125 @@ button {
   color: var(--ink);
 }
 
+.act-badge {
+  margin-left: 6px;
+  padding: 0 7px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  line-height: 18px;
+  background: var(--fill);
+}
+
+.act-badge.is-ok {
+  color: var(--ok);
+}
+
+.act-badge.is-bad {
+  color: var(--bad);
+}
+
+.act-badge.is-warn {
+  color: #b7791f;
+}
+
+/* Approval request for a tool that changes data. */
+.approval {
+  margin: 10px 0 14px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+  font-family: var(--sans);
+  font-size: 14px;
+  overflow: hidden;
+}
+
+.approval-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--ink);
+}
+
+.approval-head strong {
+  font-weight: 600;
+}
+
+.approval-icon {
+  flex: none;
+  color: #d9822b;
+}
+
+.approval-server {
+  margin-left: auto;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--fill);
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.approval-note {
+  margin: 6px 0 10px;
+  color: var(--ink-2);
+  font-size: 13px;
+}
+
+.approval-args {
+  max-height: 220px;
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  font-family: var(--mono);
+  font-size: 12.5px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.approval-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.approval-spacer {
+  flex: 1;
+}
+
+.approval-btn {
+  padding: 6px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  color: var(--ink);
+  font-size: 13.5px;
+  transition: background 0.15s, border-color 0.15s, opacity 0.15s;
+}
+
+.approval-btn:not(:disabled):hover {
+  background: var(--hover);
+}
+
+.approval-btn.is-primary {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: var(--bg);
+}
+
+.approval-btn.is-primary:not(:disabled):hover {
+  background: var(--ink-2);
+}
+
+.approval-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
 .act-detail {
   overflow: hidden;
 }
@@ -903,10 +1214,10 @@ button {
 .composer {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding: 14px 14px 10px 18px;
+  gap: 6px;
+  padding: 16px 14px 12px 20px;
   border: 1px solid var(--line);
-  border-radius: var(--radius-lg);
+  border-radius: 24px;
   background: var(--bg);
   box-shadow: 0 1px 2px rgb(0 0 0 / 0.03), 0 4px 16px rgb(0 0 0 / 0.04);
   transition: border-color 0.2s, box-shadow 0.2s;
@@ -919,15 +1230,24 @@ button {
 
 .composer textarea {
   width: 100%;
-  min-height: 24px;
-  max-height: 240px;
+  /* Two lines at the bottom of a chat, three on the new-chat page. */
+  min-height: 50px;
+  max-height: 320px;
   padding: 0;
   border: 0;
   outline: 0;
   resize: none;
   background: transparent;
-  font-size: 15.5px;
-  line-height: 1.5;
+  font-size: 16px;
+  line-height: 1.55;
+}
+
+.main.is-empty .composer {
+  padding: 20px 16px 14px 22px;
+}
+
+.main.is-empty .composer textarea {
+  min-height: 76px;
 }
 
 .composer textarea::placeholder {
@@ -942,8 +1262,8 @@ button {
 .send {
   display: grid;
   place-items: center;
-  width: 32px;
-  height: 32px;
+  width: 36px;
+  height: 36px;
   border-radius: 10px;
   background: var(--line);
   color: var(--bg);
@@ -1049,8 +1369,13 @@ button {
 /* ---------------------------------------------------------------- mobile */
 
 @media (max-width: 860px) {
-  .app {
+  .app,
+  .app.sidebar-collapsed {
     grid-template-columns: 1fr;
+  }
+
+  .only-desktop {
+    display: none !important;
   }
 
   .only-mobile {

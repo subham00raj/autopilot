@@ -8,11 +8,16 @@
     POST   /v1/sessions/{id}/chat           send a message; streams Server-Sent Events
     GET    /v1/sessions/{id}/stream         reconnect to the reply in progress
     POST   /v1/sessions/{id}/stop           stop the reply in progress
+    POST   /v1/sessions/{id}/approvals/{aid} approve or deny a tool call
     GET    /healthz                         liveness
 
 Chat events: ``start`` (the user's message), ``thinking`` (reasoning step titles),
-``text`` (answer deltas), ``tool_call``, ``tool_result``, then ``done``, ``error``
-or ``stopped``. Every event has an ``id``; after a dropped connection, call
+``text`` (answer deltas), ``tool_call``, ``tool_retry`` (a failed or timed-out
+attempt is being retried), ``tool_result`` (``is_error`` when it failed), then
+``done``, ``error`` or ``stopped``. A tool that changes data first sends ``approval_request`` (id,
+tool_call_id, name, arguments) and waits for ``POST .../approvals/{id}``;
+``approval_result`` (id, approved, decision) follows: decision is approve, deny,
+always (approve this tool for the rest of the session), timeout or cancelled. Every event has an ``id``; after a dropped connection, call
 ``/stream?after=<last id>`` to receive the rest. A reply keeps running when its
 client disconnects, and is saved when it finishes.
 
@@ -24,9 +29,10 @@ edit a message (send the new text) or regenerate a reply (send the same text).
 import asyncio
 import json
 import logging
+import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from fastapi import Depends, FastAPI, HTTPException, Request, status
 from fastapi.middleware.cors import CORSMiddleware
@@ -57,6 +63,11 @@ class SessionCreate(BaseModel):
 
 class SessionRename(BaseModel):
     title: str = Field(min_length=1, max_length=200)
+
+
+class ApprovalDecision(BaseModel):
+    # always: approve, and stop asking about this tool for the rest of the session.
+    decision: Literal["approve", "deny", "always"]
 
 
 class SessionOut(BaseModel):
@@ -116,12 +127,22 @@ def event_to_sse(event: StreamEvent) -> str | None:
             "tool_call",
             {"id": event.tool_call_id, "name": event.tool_name, "arguments": event.arguments},
         )
+    if event.type == "tool_retry":
+        return _sse(
+            "tool_retry",
+            {"tool_call_id": event.tool_call_id, "name": event.tool_name, "reason": event.content,
+             **(event.data or {})},
+        )
     if event.type == "tool_result":
         message: ToolMessage = event.data
         content = message.content
         if len(content) > TOOL_RESULT_PREVIEW:
             content = content[:TOOL_RESULT_PREVIEW] + "…"
-        return _sse("tool_result", {"tool_call_id": message.tool_call_id, "content": content})
+        return _sse(
+            "tool_result",
+            {"tool_call_id": message.tool_call_id, "content": content,
+             "is_error": event.content == "error"},
+        )
     if event.type == "agent_completed":
         result = event.data
         return _sse(
@@ -143,9 +164,12 @@ def create_app(
     cfg = settings or ChatbotSettings.from_env()
     authenticate = authenticator or make_authenticator(cfg)
     allow_writes = cfg.allow_write_tools
-    bot = chatbot or Chatbot.from_settings(cfg, approval_callback=lambda name, args: allow_writes)
+    # Used only by turns started without a per-turn callback (none over HTTP).
+    bot = chatbot or Chatbot.from_settings(cfg, approval_callback=lambda *_: allow_writes)
 
     runs = RunRegistry()
+    # Tools the user chose to "always allow" in a session (until restart).
+    always_allowed: dict[str, set[str]] = {}
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -223,6 +247,7 @@ def create_app(
         runs.stop(user, session_id)
         if not await bot.backend.delete_session(user, session_id):
             raise not_found()
+        always_allowed.pop(session_id, None)
 
     def sse_response(run: Run, after: int) -> StreamingResponse:
         # Leaving this response (client gone) stops only the reading, not the run.
@@ -243,9 +268,42 @@ def create_app(
             await bot.backend.truncate_from_turn(user, session_id, body.replace_from_turn)
 
         async def produce(run: Run) -> None:
+            async def approve(name: str, args: dict[str, Any], call_id: str) -> bool:
+                """Ask the user, through the event stream, whether a tool may run."""
+                if allow_writes or name in always_allowed.get(session_id, ()):
+                    return True
+                approval_id = uuid.uuid4().hex
+                pending: asyncio.Future[str] = asyncio.get_running_loop().create_future()
+                run.approvals[approval_id] = pending
+                run.push(_sse("approval_request", {
+                    "id": approval_id,
+                    "tool_call_id": call_id,
+                    "name": name,
+                    "arguments": json.dumps(args, ensure_ascii=False, default=str),
+                }))
+                decision = "timeout"
+                try:
+                    decision = await asyncio.wait_for(pending, cfg.approval_timeout)
+                except TimeoutError:
+                    pass
+                except asyncio.CancelledError:
+                    decision = "cancelled"  # the user stopped the reply
+                    raise
+                finally:
+                    run.approvals.pop(approval_id, None)
+                    if decision == "always":
+                        always_allowed.setdefault(session_id, set()).add(name)
+                    approved = decision in ("approve", "always")
+                    run.push(_sse("approval_result", {
+                        "id": approval_id, "approved": approved, "decision": decision,
+                    }))
+                return approved
+
             run.push(_sse("start", {"message": body.message}))
             try:
-                async for event in bot.astream(user, session_id, body.message):
+                async for event in bot.astream(
+                    user, session_id, body.message, approval_callback=approve
+                ):
                     frame = event_to_sse(event)
                     if frame:
                         run.push(frame)
@@ -272,6 +330,21 @@ def create_app(
     async def stop(user: User, session_id: str) -> None:
         if not runs.stop(user, session_id):
             raise not_found()
+
+    @app.post(
+        "/v1/sessions/{session_id}/approvals/{approval_id}",
+        status_code=status.HTTP_204_NO_CONTENT,
+    )
+    async def decide(user: User, session_id: str, approval_id: str, body: ApprovalDecision) -> None:
+        """Answer an ``approval_request``. 404 if no such request is waiting: an
+        unknown id, or one already answered, timed out or cancelled."""
+        run = runs.get(user, session_id)
+        pending = run.approvals.get(approval_id) if run is not None else None
+        if pending is None:
+            raise not_found()
+        if pending.done():
+            raise HTTPException(status.HTTP_409_CONFLICT, "already decided")
+        pending.set_result(body.decision)
 
     return app
 

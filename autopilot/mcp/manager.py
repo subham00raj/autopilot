@@ -34,6 +34,11 @@ def _describe(error: BaseException) -> str:
 
 CLIENT_INFO = Implementation(name="autopilot", version="0.1.0")
 
+# Seconds to wait before each reconnect attempt after a connection drops.
+RECONNECT_DELAYS = (5.0, 15.0, 60.0, 300.0)
+# How long a stopping connection may take to close before it is cancelled.
+STOP_GRACE = 5.0
+
 
 @dataclass
 class MCPServerStatus:
@@ -48,12 +53,23 @@ class MCPServerStatus:
 
 
 class MCPConnection:
-    """One live connection to one MCP server."""
+    """One connection to one MCP server, held open by its own background task.
 
-    def __init__(self, config: MCPServerConfig) -> None:
+    The MCP SDK runs each transport in an anyio task group, and a failure
+    there (a dropped stream, an OAuth sign-in that times out) cancels the task
+    that opened it. Opening it in a dedicated task keeps that failure here:
+    the server is marked disconnected and reconnected later, instead of
+    cancelling whoever entered the manager (e.g. the web server's lifespan).
+    """
+
+    def __init__(self, config: MCPServerConfig, status: MCPServerStatus | None = None) -> None:
         self.config = config
+        self.status = status or MCPServerStatus(name=config.name)
         self.client: Client | None = None
         self.tools: list[types.Tool] = []
+        self._task: asyncio.Task[None] | None = None
+        self._stop = asyncio.Event()
+        self._failures = 0
 
     def _transport(self) -> Any:
         config = self.config
@@ -74,15 +90,69 @@ class MCPConnection:
         http_client = create_mcp_http_client(headers=headers or None, auth=auth)
         return _OwnedHTTPTransport(config.url, http_client)
 
-    async def connect(self, stack: AsyncExitStack) -> None:
-        client = Client(
-            self._transport(),
-            client_info=CLIENT_INFO,
-            read_timeout_seconds=self.config.call_timeout,
-        )
-        async with asyncio.timeout(self.config.connect_timeout):
-            self.client = await stack.enter_async_context(client)
-            self.tools = await self._list_tools()
+    async def start(self) -> None:
+        """Connect in a background task. Returns once connected; raises if the
+        first attempt fails (no retry then: the server is skipped)."""
+        ready: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+        self._task = asyncio.create_task(self._supervise(ready), name=f"mcp-{self.config.name}")
+        await ready
+
+    async def stop(self) -> None:
+        self._stop.set()
+        task, self._task = self._task, None
+        if task is None or task.done():
+            return
+        # A sign-in or reconnect wait does not watch the stop flag: cancel it.
+        done, _ = await asyncio.wait({task}, timeout=STOP_GRACE)
+        if not done:
+            task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+    async def _supervise(self, ready: asyncio.Future[None]) -> None:
+        while not self._stop.is_set():
+            try:
+                await self._hold(ready)
+            except Exception as error:  # includes ExceptionGroup from the transport
+                self.client = None
+                if not ready.done():
+                    ready.set_exception(error)  # first connect failed: caller logs it
+                    return
+                self.status.connected = False
+                self.status.error = _describe(error)
+                delay = RECONNECT_DELAYS[min(self._failures, len(RECONNECT_DELAYS) - 1)]
+                self._failures += 1
+                logger.error(
+                    "MCP server '%s' disconnected: %s. Reconnecting in %.0fs.",
+                    self.config.name, self.status.error, delay,
+                )
+                try:
+                    await asyncio.wait_for(self._stop.wait(), delay)
+                except TimeoutError:
+                    continue
+            finally:
+                self.client = None
+                if self.status.connected:
+                    self.status.connected = False
+
+    async def _hold(self, ready: asyncio.Future[None]) -> None:
+        """Open the connection and keep it open until ``stop``."""
+        async with AsyncExitStack() as stack:
+            client = Client(
+                self._transport(),
+                client_info=CLIENT_INFO,
+                read_timeout_seconds=self.config.call_timeout,
+            )
+            async with asyncio.timeout(self.config.connect_timeout):
+                self.client = await stack.enter_async_context(client)
+                self.tools = await self._list_tools()
+            self.status.connected = True
+            self.status.error = None
+            if ready.done():
+                logger.info("MCP server '%s' reconnected", self.config.name)
+            else:
+                ready.set_result(None)
+            self._failures = 0
+            await self._stop.wait()
 
     async def _list_tools(self) -> list[types.Tool]:
         assert self.client is not None
@@ -97,7 +167,10 @@ class MCPConnection:
 
     async def call_tool(self, name: str, arguments: dict[str, Any]) -> types.CallToolResult:
         if self.client is None:
-            raise MCPToolError(f"MCP server '{self.config.name}' is not connected")
+            raise MCPToolError(
+                f"MCP server '{self.config.name}' is not connected right now"
+                + (f" ({self.status.error})" if self.status.error else "")
+            )
         try:
             return await self.client.call_tool(name, arguments)
         except Exception as error:
@@ -129,9 +202,9 @@ class MCPManager:
     """Owns MCP connections for the lifetime of an ``async with`` block and
     registers every server's tools in ``registry``.
 
-    One failing server is logged and skipped, so the agent still starts with
-    the others. Enter and exit in the same task: the MCP SDK uses anyio
-    cancel scopes, which must not cross tasks.
+    One server that fails to connect is logged and skipped, so the agent
+    still starts with the others. A server that drops later keeps its tools
+    registered (calls fail meanwhile) and reconnects in the background.
 
         registry = ToolRegistry(isolated=True)
         async with MCPManager.from_file("mcp.json", registry) as mcp:
@@ -155,7 +228,7 @@ class MCPManager:
         self.connections: dict[str, MCPConnection] = {}
         self.status: dict[str, MCPServerStatus] = {}
         self._registered: list[str] = []
-        self._stack: AsyncExitStack | None = None
+        self._all: list[MCPConnection] = []
 
     @classmethod
     def from_file(
@@ -164,7 +237,6 @@ class MCPManager:
         return cls(load_config(path), registry, **kwargs)
 
     async def __aenter__(self) -> MCPManager:
-        self._stack = AsyncExitStack()
         try:
             for server in self.servers:
                 await self._connect(server)
@@ -174,16 +246,13 @@ class MCPManager:
         return self
 
     async def _connect(self, server: MCPServerConfig) -> None:
-        assert self._stack is not None
         status = MCPServerStatus(name=server.name)
         self.status[server.name] = status
-        connection = MCPConnection(server)
-        # Each server gets its own stack so a failed connect unwinds only itself.
-        server_stack = AsyncExitStack()
+        connection = MCPConnection(server, status)
+        self._all.append(connection)
         try:
-            await connection.connect(server_stack)
+            await connection.start()
         except Exception as error:
-            await server_stack.aclose()
             status.error = _describe(error)
             logger.error(
                 "MCP server '%s' failed to connect: %s", server.name, status.error, exc_info=error
@@ -191,13 +260,11 @@ class MCPManager:
             if self.raise_on_error:
                 raise
             return
-        self._stack.push_async_callback(server_stack.aclose)
 
         assert connection.client is not None
         info = connection.client.server_info
         status.server_name = info.name if info else None
         status.instructions = connection.client.instructions
-        status.connected = True
         self.connections[server.name] = connection
 
         wanted = [t for t in connection.tools if server.wants_tool(t.name)]
@@ -229,9 +296,8 @@ class MCPManager:
             self.registry.unregister(name)
         self._registered.clear()
         self.connections.clear()
-        if self._stack is not None:
-            stack, self._stack = self._stack, None
-            await stack.aclose()
+        connections, self._all = self._all, []
+        await asyncio.gather(*(c.stop() for c in connections), return_exceptions=True)
 
     def tools(self) -> list[dict[str, Any]]:
         """Tool specs for the MCP tools only (pass to ``Agent(tools=...)``)."""

@@ -27,6 +27,8 @@ class Run:
     frames: list[str] = field(default_factory=list)
     done: bool = False
     task: asyncio.Task[None] | None = None
+    # Tool calls waiting for the user: approval id -> future of the decision.
+    approvals: dict[str, asyncio.Future[str]] = field(default_factory=dict)
     _changed: asyncio.Event = field(default_factory=asyncio.Event)
 
     def push(self, frame: str) -> None:

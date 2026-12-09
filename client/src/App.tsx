@@ -8,7 +8,7 @@ import { Greeting, Suggestions } from "./components/EmptyState";
 import Sidebar from "./components/Sidebar";
 import Toast from "./components/Toast";
 import { toTurns } from "./turns";
-import type { Activity, AssistantTurn, Session, Turn } from "./types";
+import type { Activity, Approval, ApprovalDecision, AssistantTurn, Session, Turn } from "./types";
 
 function describe(error: unknown): string {
   if (error instanceof ApiError) {
@@ -23,6 +23,8 @@ function describe(error: unknown): string {
 }
 
 const isAbort = (e: unknown) => e instanceof DOMException && e.name === "AbortError";
+
+const COLLAPSED_KEY = "autopilot.sidebarCollapsed";
 
 /** How many times to reconnect to a reply after the connection drops. */
 const RECONNECT_TRIES = 6;
@@ -54,6 +56,22 @@ function cutAtUserTurn(turns: Turn[], index: number): Turn[] {
 const stopThinking = (a: AssistantTurn): AssistantTurn =>
   a.thinkMs === undefined ? { ...a, thinkMs: Date.now() - (a.startedAt ?? Date.now()) } : a;
 
+const APPROVAL_STATES: Approval["state"][] = ["approve", "deny", "always", "timeout", "cancelled"];
+
+/** Set the approval of every tool step that ``match``es. */
+const withApproval = (
+  a: AssistantTurn,
+  match: (approval: Approval | undefined) => boolean,
+  update: (approval: Approval | undefined) => Approval,
+): AssistantTurn => ({
+  ...a,
+  activity: a.activity.map<Activity>((x) =>
+    x.kind === "tool" && match(x.step.approval)
+      ? { kind: "tool", step: { ...x.step, approval: update(x.step.approval) } }
+      : x,
+  ),
+});
+
 let turnCounter = 0;
 
 export default function App() {
@@ -67,6 +85,12 @@ export default function App() {
   const [toast, setToast] = useState<string | null>(null);
   const [userId, setUser] = useState(getUserId);
   const [navOpen, setNavOpen] = useState(false);
+  const [collapsed, setCollapsed] = useState(() => localStorage.getItem(COLLAPSED_KEY) === "1");
+  const toggleCollapsed = () =>
+    setCollapsed((c) => {
+      localStorage.setItem(COLLAPSED_KEY, c ? "0" : "1");
+      return !c;
+    });
   // Changes when the user switches conversation, to replay the enter animation.
   const [viewKey, setViewKey] = useState(0);
 
@@ -128,6 +152,22 @@ export default function App() {
   const stopReply = () => {
     if (!activeId) return detach();
     api.stopReply(activeId).catch(() => detach());
+  };
+
+  /** Answer an approval request. Its outcome arrives as an approval_result
+   *  event; rejects (after a toast) so the card can be used again. */
+  const decideApproval = async (approvalId: string, decision: ApprovalDecision) => {
+    if (!activeId) return;
+    try {
+      await api.decideApproval(activeId, approvalId, decision);
+    } catch (error) {
+      setToast(
+        error instanceof ApiError && error.status === 404
+          ? "That request is no longer waiting for an answer."
+          : describe(error),
+      );
+      throw error;
+    }
   };
 
   const reload = async (id: string) => {
@@ -199,15 +239,51 @@ export default function App() {
           ],
         }));
       },
-      onToolResult: (callId, content) =>
+      onToolResult: (callId, content, isError) =>
         patch((a) => ({
           ...a,
           activity: a.activity.map<Activity>((x) =>
             x.kind === "tool" && x.step.id === callId
-              ? { kind: "tool", step: { ...x.step, result: content, done: true } }
+              ? { kind: "tool", step: { ...x.step, result: content, done: true, failed: isError, retry: undefined } }
               : x,
           ),
         })),
+      onToolRetry: (callId, attempt, attempts, reason) =>
+        patch((a) => ({
+          ...a,
+          activity: a.activity.map<Activity>((x) =>
+            x.kind === "tool" && x.step.id === callId
+              ? { kind: "tool", step: { ...x.step, retry: { attempt, attempts, reason } } }
+              : x,
+          ),
+        })),
+      onApprovalRequest: (req) =>
+        patch((a) => {
+          const approval: Approval = { id: req.id, state: "pending", args: req.arguments };
+          const known = a.activity.some((x) => x.kind === "tool" && x.step.id === req.tool_call_id);
+          if (!known) {
+            const step = { id: req.tool_call_id, name: req.name, args: req.arguments, done: false, approval };
+            return { ...a, activity: [...a.activity, { kind: "tool", step }] };
+          }
+          return {
+            ...a,
+            activity: a.activity.map<Activity>((x) =>
+              x.kind === "tool" && x.step.id === req.tool_call_id
+                ? { kind: "tool", step: { ...x.step, approval } }
+                : x,
+            ),
+          };
+        }),
+      onApprovalResult: (approvalId, decision) => {
+        const state = APPROVAL_STATES.find((s) => s === decision) ?? "deny";
+        patch((a) =>
+          withApproval(
+            a,
+            (ap) => ap?.id === approvalId,
+            (ap) => ({ ...ap!, state }),
+          ),
+        );
+      },
       onDone: (output) => {
         finished = true;
         patch((a) => ({ ...a, text: a.text || output }));
@@ -256,7 +332,19 @@ export default function App() {
         streaming: false,
         reconnecting: false,
         activity: a.activity.map<Activity>((x) =>
-          x.kind === "tool" ? { kind: "tool", step: { ...x.step, done: true } } : x,
+          x.kind === "tool"
+            ? {
+                kind: "tool",
+                step: {
+                  ...x.step,
+                  done: true,
+                  approval:
+                    x.step.approval?.state === "pending"
+                      ? { ...x.step.approval, state: "cancelled" }
+                      : x.step.approval,
+                },
+              }
+            : x,
         ),
       }));
       if (abortRef.current === controller) {
@@ -370,13 +458,15 @@ export default function App() {
 
   return (
     <MotionConfig reducedMotion="user">
-      <div className="app">
+      <div className={`app ${collapsed ? "sidebar-collapsed" : ""}`}>
         <Sidebar
           sessions={sessions}
           activeId={activeId}
           userId={userId}
           online={online}
           open={navOpen}
+          collapsed={collapsed}
+          onToggleCollapsed={toggleCollapsed}
           onClose={() => setNavOpen(false)}
           onNew={newChat}
           onOpen={openSession}
@@ -415,6 +505,7 @@ export default function App() {
                 busy={busy}
                 onEdit={(index, text) => submit(text, index)}
                 onRegenerate={regenerate}
+                onDecide={decideApproval}
               />
             )}
           </AnimatePresence>

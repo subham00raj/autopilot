@@ -39,8 +39,14 @@ from autopilot.tools.registry import ToolRegistry
 
 logger = get_logger(__name__)
 
-ToolApprovalCallback = Callable[[str, dict[str, Any]], bool | Awaitable[bool]]
+# Called before a tool that needs permission runs: (tool name, validated
+# arguments, tool call id) -> approve? May be async (e.g. waits for a person).
+ToolApprovalCallback = Callable[[str, dict[str, Any], str], bool | Awaitable[bool]]
 ToolErrorPolicy = Literal["message", "raise"]
+
+
+class ToolTimeoutError(TimeoutError):
+    """A tool call got no response within ``tool_timeout``."""
 
 MAX_TOOL_OUTPUT_CHARS = 20_000
 
@@ -180,33 +186,59 @@ class Agent:
 
     # -------------------------------------------------------------------- tools
 
-    async def _approve(self, name: str, args: dict[str, Any]) -> bool:
+    async def _approve(self, name: str, args: dict[str, Any], call_id: str) -> bool:
         if self.approval_callback is None:
             return True
         meta = getattr(self.registry.get(name), "_tool_meta", {})
         if meta.get("requires_permission") is False:
             return True
-        decision = self.approval_callback(name, args)
+        decision = self.approval_callback(name, args, call_id)
         if inspect.isawaitable(decision):
             decision = await decision
         return bool(decision)
 
-    async def _execute(self, name: str, args: dict[str, Any]) -> Any:
-        """Run one tool call with timeout and retry on any exception."""
-        for attempt in range(self.tool_retries + 1):
+    def _retry_safe(self, name: str) -> bool:
+        """Only read-only tools are retried: a tool that changes data may have
+        done so before it failed or timed out, and a retry could do it twice."""
+        meta = getattr(self.registry.get(name), "_tool_meta", {})
+        return bool(meta.get("is_read_only"))
+
+    async def _execute(
+        self, call: Any, args: dict[str, Any], notify: Callable[[StreamEvent], None] | None = None
+    ) -> Any:
+        """Run one tool call. Each attempt gets ``tool_timeout`` seconds; a
+        failed read-only tool is retried up to ``tool_retries`` times, and each
+        retry is reported through ``notify`` as a "tool_retry" event."""
+        name = call.name
+        attempts = 1 + (self.tool_retries if self._retry_safe(name) else 0)
+        for attempt in range(1, attempts + 1):
             try:
                 return await asyncio.wait_for(
                     self.registry.aexecute_validated(name, args),
                     timeout=self.tool_timeout,
                 )
             except Exception as error:
-                if attempt == self.tool_retries:
-                    raise
-                delay = self.tool_retry_backoff * 2**attempt
+                if isinstance(error, TimeoutError):
+                    error = ToolTimeoutError(
+                        f"no response within {self.tool_timeout:g}s"
+                        + (f" (tried {attempts} times)" if attempts > 1 and attempt == attempts else "")
+                    )
+                if attempt == attempts:
+                    raise error from None
+                delay = self.tool_retry_backoff * 2 ** (attempt - 1)
+                reason = str(error) or type(error).__name__
                 logger.warning(
-                    "tool '%s' failed (attempt %d), retrying in %.1fs: %s",
-                    name, attempt + 1, delay, error,
+                    "tool '%s' failed (attempt %d/%d), retrying in %.1fs: %s",
+                    name, attempt, attempts, delay, reason,
                 )
+                if notify is not None:
+                    notify(StreamEvent(
+                        type="tool_retry",
+                        tool_name=name,
+                        tool_call_id=call.id,
+                        content=reason,
+                        data={"attempt": attempt, "attempts": attempts, "delay": delay},
+                    ))
                 await asyncio.sleep(delay)
 
     def _request_tools(self, loaded: set[str]) -> list[ToolLike] | None:
@@ -237,7 +269,10 @@ class Agent:
         return describe_found(self._deferred, found)
 
     async def _call_tool(
-        self, call: Any, loaded: set[str] | None = None
+        self,
+        call: Any,
+        loaded: set[str] | None = None,
+        notify: Callable[[StreamEvent], None] | None = None,
     ) -> tuple[ToolMessage, Exception | None]:
         """Run one tool call. Always returns a ToolMessage (so the transcript
         stays valid) plus the exception if execution itself failed."""
@@ -258,11 +293,11 @@ class Agent:
             loaded.add(call.name)  # called by name (e.g. seen earlier): keep it available
 
         try:
-            if not await self._approve(call.name, args):
+            if not await self._approve(call.name, args, call.id):
                 logger.warning("tool call '%s' rejected by reviewer", call.name)
                 return reply(f"Tool call '{call.name}' was rejected by the reviewer."), None
             async with trace_tool(call.name, args) as observation:
-                text = _to_text(await self._execute(call.name, args))
+                text = _to_text(await self._execute(call, args, notify))
                 if observation is not None:
                     observation.update(output=text)
             return reply(text), None
@@ -273,12 +308,38 @@ class Agent:
             return reply(f"Error executing tool '{call.name}': {reason}"), error
 
     async def _run_tools(
-        self, calls: list[Any], loaded: set[str] | None = None
+        self,
+        calls: list[Any],
+        loaded: set[str] | None = None,
+        notify: Callable[[StreamEvent], None] | None = None,
     ) -> list[tuple[ToolMessage, Exception | None]]:
         loaded = loaded if loaded is not None else set()
         if self.concurrent_tool_calls and len(calls) > 1:
-            return list(await asyncio.gather(*(self._call_tool(c, loaded) for c in calls)))
-        return [await self._call_tool(c, loaded) for c in calls]
+            return list(await asyncio.gather(*(self._call_tool(c, loaded, notify) for c in calls)))
+        return [await self._call_tool(c, loaded, notify) for c in calls]
+
+    async def _run_tools_streaming(
+        self, calls: list[Any], loaded: set[str]
+    ) -> AsyncIterator[StreamEvent | list[tuple[ToolMessage, Exception | None]]]:
+        """Run the tool calls, yielding progress events (retries) while they run,
+        then the outcomes list as the last item."""
+        events: asyncio.Queue[StreamEvent] = asyncio.Queue()
+        task = asyncio.ensure_future(self._run_tools(calls, loaded, events.put_nowait))
+        try:
+            while not task.done():
+                getter = asyncio.ensure_future(events.get())
+                await asyncio.wait({task, getter}, return_when=asyncio.FIRST_COMPLETED)
+                if getter.done():
+                    yield getter.result()
+                else:
+                    getter.cancel()
+            while not events.empty():
+                yield events.get_nowait()
+            yield task.result()
+        finally:
+            if not task.done():
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
 
     # --------------------------------------------------------------- public API
 
@@ -346,7 +407,12 @@ class Agent:
                             raise error
 
                         messages.append(reply)
-                        outcomes = await self._run_tools(reply.tool_calls, loaded)
+                        outcomes: list[tuple[ToolMessage, Exception | None]] = []
+                        async for item in self._run_tools_streaming(reply.tool_calls, loaded):
+                            if isinstance(item, StreamEvent):
+                                yield item
+                            else:
+                                outcomes = item
                         tool_messages = [message for message, _ in outcomes]
                         messages.extend(tool_messages)
                         step_ctx.result = tool_messages
@@ -360,8 +426,12 @@ class Agent:
                             )
                         )
 
-                        for tool_message in tool_messages:
-                            yield StreamEvent(type="tool_result", data=tool_message)
+                        for tool_message, tool_error in outcomes:
+                            yield StreamEvent(
+                                type="tool_result",
+                                data=tool_message,
+                                content="error" if tool_error is not None else None,
+                            )
 
                         if self.on_tool_error == "raise":
                             for call, (_, tool_error) in zip(reply.tool_calls, outcomes):

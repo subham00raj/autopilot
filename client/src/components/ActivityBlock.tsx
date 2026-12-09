@@ -1,7 +1,7 @@
 import { AnimatePresence, motion } from "motion/react";
 import { Check, ChevronDown, Clock, Wrench } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
-import { prettyToolName } from "../turns";
+import { prettyJson, prettyToolName } from "../turns";
 import type { Activity, Step } from "../types";
 
 interface Props {
@@ -21,6 +21,13 @@ function headline(activity: Activity[], active: boolean): string {
   const last = activity.at(-1);
   if (!last) return "Thinking";
   if (active) {
+    if (activity.some((a) => a.kind === "tool" && a.step.approval?.state === "pending")) {
+      return "Waiting for your approval";
+    }
+    const retrying = activity.findLast((a) => a.kind === "tool" && a.step.retry && !a.step.done);
+    if (retrying?.kind === "tool") {
+      return `${prettyToolName(retrying.step.name)} didn't respond, trying again`;
+    }
     return last.kind === "thought" ? last.text : `Using ${prettyToolName(last.step.name)}`;
   }
   const thought = activity.findLast((a) => a.kind === "thought");
@@ -131,13 +138,13 @@ function Row({ icon, children }: { icon: ReactNode; children: ReactNode }) {
   );
 }
 
-function pretty(json: string): string {
-  try {
-    return JSON.stringify(JSON.parse(json), null, 2);
-  } catch {
-    return json;
-  }
-}
+const APPROVAL_BADGES: Record<string, { label: string; ok: boolean }> = {
+  approve: { label: "Allowed", ok: true },
+  always: { label: "Always allowed", ok: true },
+  deny: { label: "Denied", ok: false },
+  timeout: { label: "Not answered", ok: false },
+  cancelled: { label: "Cancelled", ok: false },
+};
 
 function ToolRow({ step }: { step: Step }) {
   const [open, setOpen] = useState(false);
@@ -146,6 +153,17 @@ function ToolRow({ step }: { step: Step }) {
     <Row icon={<Wrench size={13} />}>
       <button className="act-tool" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
         <span className={step.done ? "" : "shimmer-text"}>{prettyToolName(step.name)}</span>
+        {step.failed && <span className="act-badge is-bad">Failed</span>}
+        {!step.done && step.retry && (
+          <span className="act-badge is-warn" title={step.retry.reason}>
+            Retrying {step.retry.attempt + 1}/{step.retry.attempts}
+          </span>
+        )}
+        {step.approval && APPROVAL_BADGES[step.approval.state] && (
+          <span className={`act-badge ${APPROVAL_BADGES[step.approval.state].ok ? "is-ok" : "is-bad"}`}>
+            {APPROVAL_BADGES[step.approval.state].label}
+          </span>
+        )}
         <motion.span className="act-chevron" animate={{ rotate: open ? 180 : 0 }}>
           <ChevronDown size={13} />
         </motion.span>
@@ -160,7 +178,7 @@ function ToolRow({ step }: { step: Step }) {
             transition={{ duration: 0.22 }}
           >
             <div className="act-label">Input</div>
-            <pre>{pretty(step.args) || "—"}</pre>
+            <pre>{prettyJson(step.args) || "—"}</pre>
             <div className="act-label">Result</div>
             <pre>{step.result ?? (step.done ? "—" : "Waiting…")}</pre>
           </motion.div>

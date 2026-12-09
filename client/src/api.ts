@@ -1,4 +1,4 @@
-import type { ApiMessage, Session, ToolCall } from "./types";
+import type { ApiMessage, ApprovalDecision, Session, ToolCall } from "./types";
 
 const USER_KEY = "autopilot.userId";
 
@@ -53,7 +53,20 @@ export const api = {
   messages: (id: string) => request<ApiMessage[]>(`${sessionPath(id)}/messages?limit=500`),
   /** Stop the reply in progress (it keeps running on the server otherwise). */
   stopReply: (id: string) => request<void>(`${sessionPath(id)}/stop`, { method: "POST" }),
+  /** Answer an approval request. 404 when it is no longer waiting. */
+  decideApproval: (id: string, approvalId: string, decision: ApprovalDecision) =>
+    request<void>(`${sessionPath(id)}/approvals/${encodeURIComponent(approvalId)}`, {
+      method: "POST",
+      body: JSON.stringify({ decision }),
+    }),
 };
+
+export interface ApprovalRequest {
+  id: string;
+  tool_call_id: string;
+  name: string;
+  arguments: string;
+}
 
 export interface StreamHandlers {
   /** Every event's id, to reconnect from the last one received. */
@@ -63,7 +76,13 @@ export interface StreamHandlers {
   onText(delta: string): void;
   onThinking(title: string): void;
   onToolCall(call: ToolCall): void;
-  onToolResult(toolCallId: string, content: string): void;
+  onToolResult(toolCallId: string, content: string, isError: boolean): void;
+  /** An attempt failed (e.g. no response in time) and the tool is being retried. */
+  onToolRetry(toolCallId: string, attempt: number, attempts: number, reason: string): void;
+  /** A tool call that changes data is waiting for the user. */
+  onApprovalRequest(request: ApprovalRequest): void;
+  /** How it was settled: approve, deny, always, timeout or cancelled. */
+  onApprovalResult(approvalId: string, decision: string): void;
   onDone(output: string, status: string): void;
   onError(message: string): void;
   onStopped(): void;
@@ -155,7 +174,16 @@ function dispatch(frame: string, on: StreamHandlers): void {
       on.onToolCall(payload as ToolCall);
       break;
     case "tool_result":
-      on.onToolResult(payload.tool_call_id, payload.content ?? "");
+      on.onToolResult(payload.tool_call_id, payload.content ?? "", payload.is_error === true);
+      break;
+    case "tool_retry":
+      on.onToolRetry(payload.tool_call_id, payload.attempt ?? 1, payload.attempts ?? 2, payload.reason ?? "");
+      break;
+    case "approval_request":
+      on.onApprovalRequest(payload as ApprovalRequest);
+      break;
+    case "approval_result":
+      on.onApprovalResult(payload.id, payload.decision ?? "deny");
       break;
     case "done":
       on.onDone(payload.output ?? "", payload.status ?? "");

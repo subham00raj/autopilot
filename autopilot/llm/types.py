@@ -16,7 +16,8 @@ StreamEventType = Literal[
     "tool_call_done",
     "completed",
     # Emitted by Agent / Chatbot around the model's own events.
-    "tool_result",
+    "tool_retry",  # tool_name, tool_call_id, content = reason, data = {"attempt", "attempts", "delay"}
+    "tool_result",  # data = ToolMessage; content = "error" when the tool failed
     "agent_completed",
     "agent_error",
 ]

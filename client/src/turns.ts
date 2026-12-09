@@ -28,11 +28,28 @@ export function toTurns(messages: ApiMessage[]): Turn[] {
       if (m.content.trim()) flush(`a-${m.id}`, m.content);
     } else if (m.role === "tool" && m.tool_call_id) {
       const step = byId.get(m.tool_call_id);
-      if (step) step.result = m.content;
+      if (step) {
+        step.result = m.content;
+        step.failed = m.content.startsWith("Error executing tool");
+      }
     }
   }
   if (pending.length) flush("a-tail", "");
   return turns;
+}
+
+/** Indented JSON, or the text unchanged when it is not JSON. */
+export function prettyJson(json: string): string {
+  try {
+    return JSON.stringify(JSON.parse(json), null, 2);
+  } catch {
+    return json;
+  }
+}
+
+/** "server__search_docs" → "server"; no prefix → undefined. */
+export function toolServer(name: string): string | undefined {
+  return name.includes("__") ? name.split("__")[0] : undefined;
 }
 
 /** "get_weather" → "Get weather"; "server__search_docs" → "Search docs". */

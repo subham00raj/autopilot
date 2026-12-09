@@ -51,11 +51,16 @@ class ChatbotSettings(BaseModel):
 
     # Agent budget
     max_iterations: int = 12
-    tool_timeout: float = 120.0
+    # Seconds each tool-call attempt may take; read-only tools get
+    # tool_retries more attempts (tools that change data are never retried).
+    tool_timeout: float = 30.0
+    tool_retries: int = 1
 
-    # Tools that change data (non read-only MCP tools) need approval. Over HTTP
-    # there is nobody to ask, so they are refused unless this is on.
+    # Tools that change data (non read-only MCP tools) need approval: the UI
+    # asks the user, and a request nobody answers within approval_timeout
+    # seconds is denied. allow_write_tools skips asking and allows them all.
     allow_write_tools: bool = False
+    approval_timeout: float = 300.0
 
     # HTTP API auth: JWT bearer tokens (sub claim = user id) ...
     jwt_secret: str | None = None
@@ -87,7 +92,9 @@ class ChatbotSettings(BaseModel):
             mcp_config=os.getenv("AUTOPILOT_MCP_CONFIG", d.mcp_config),
             max_iterations=_int("AUTOPILOT_MAX_ITERATIONS", d.max_iterations),
             tool_timeout=_float("AUTOPILOT_TOOL_TIMEOUT", d.tool_timeout),
+            tool_retries=_int("AUTOPILOT_TOOL_RETRIES", d.tool_retries),
             allow_write_tools=_bool("AUTOPILOT_ALLOW_WRITE_TOOLS"),
+            approval_timeout=_float("AUTOPILOT_APPROVAL_TIMEOUT", d.approval_timeout),
             jwt_secret=os.getenv("AUTOPILOT_JWT_SECRET") or None,
             jwt_algorithms=_list("AUTOPILOT_JWT_ALGORITHMS") or d.jwt_algorithms,
             jwt_audience=os.getenv("AUTOPILOT_JWT_AUDIENCE") or None,

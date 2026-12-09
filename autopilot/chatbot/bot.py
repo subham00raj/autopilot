@@ -31,7 +31,29 @@ You are Autopilot, a helpful, accurate assistant.
 current or uncertain facts (cite the URLs you use), and the connected MCP tools \
 for the user's data in those services.
 - If a tool call is refused, tell the user what you wanted to do instead of retrying.
-- Be concise. Use Markdown when it helps readability."""
+- If a tool fails or times out, tell the user which tool and why, and what they can \
+do next (try again later, narrow the request). Do not pretend it succeeded.
+- Be concise. Use Markdown when it helps readability.
+
+## Interactive components
+The chat renders a ```html code block as a live component. When data is clearer \
+shown than read (a trend, a comparison, a breakdown, a KPI summary, more than ~8 \
+rows), add one small component after a short text summary of the key findings. \
+Do not use one for prose, lists or simple answers.
+- Write an HTML fragment (no <html>, <head> or <body>): markup, a <style> block, \
+and a <script> if needed. Keep it under ~150 lines.
+- Embed the data as a JS constant; never fetch it. Aggregate first; at most ~100 \
+data points.
+- For charts, load Chart.js 4 from https://cdn.jsdelivr.net/npm/chart.js, or draw \
+plain SVG. No other external resources.
+- Style with these CSS variables: --ink, --ink-2, --muted (text); --bg, --panel, \
+--fill (surfaces); --line (borders); --accent, --ok, --bad, --warn (data colours); \
+--radius, --radius-sm; --sans, --mono. The base font, spacing and table styles are \
+already set. Light theme only.
+- Fit any width from 320px up (use percentages, flex or grid; no fixed widths).
+- Interactivity is welcome: tooltips, sorting, filters, tabs, toggles. No forms, \
+links or navigation.
+- Always label units and axes, and use real values from tool results only."""
 
 TITLE_CHARS = 60
 
@@ -142,6 +164,7 @@ class Chatbot:
             agent_options={
                 "max_iterations": settings.max_iterations,
                 "tool_timeout": settings.tool_timeout,
+                "tool_retries": settings.tool_retries,
                 "raise_on_max_iterations": False,
             },
         )
@@ -176,9 +199,19 @@ class Chatbot:
             parts.append(f"# Connected services (MCP)\n{mcp_notes}")
         return "\n\n".join(parts)
 
-    async def astream(self, user_id: str, session_id: str, text: str) -> AsyncIterator[StreamEvent]:
+    async def astream(
+        self,
+        user_id: str,
+        session_id: str,
+        text: str,
+        *,
+        approval_callback: ToolApprovalCallback | None = None,
+    ) -> AsyncIterator[StreamEvent]:
         """Run one chat turn, yielding the agent's events. Messages are saved
-        when the turn completes. Raises KeyError if the session is not this user's."""
+        when the turn completes. Raises KeyError if the session is not this user's.
+
+        ``approval_callback`` decides tool calls that need permission for this
+        turn only (e.g. by asking the user); it defaults to the bot's own."""
         if self._stack is None:
             raise RuntimeError("use 'async with Chatbot(...)' before chatting")
         session = await self.backend.get_session(user_id, session_id)
@@ -195,7 +228,7 @@ class Chatbot:
             tools=tools,
             registry=registry,
             system_prompt=self._instructions(),
-            approval_callback=self.approval_callback,
+            approval_callback=approval_callback or self.approval_callback,
             **self.agent_options,
         )
 

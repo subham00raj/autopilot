@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from "motion/react";
-import { Pencil, Plus, Search, Trash2, X } from "lucide-react";
+import { PanelLeftClose, PanelLeftOpen, Pencil, Plus, Search, Trash2, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { Session } from "../types";
 
@@ -8,7 +8,11 @@ interface Props {
   activeId: string | null;
   userId: string;
   online: boolean | null;
+  /** Mobile: the drawer is showing. */
   open: boolean;
+  /** Desktop: shrunk to a rail of icons. */
+  collapsed: boolean;
+  onToggleCollapsed(): void;
   onClose(): void;
   onNew(): void;
   onOpen(id: string): void;
@@ -17,11 +21,70 @@ interface Props {
   onUserId(id: string): void;
 }
 
+const DAY = 86_400_000;
+const MOBILE = "(max-width: 860px)";
+
+/** On phones the sidebar is a drawer, never a rail. */
+function useIsMobile(): boolean {
+  const [mobile, setMobile] = useState(() => window.matchMedia(MOBILE).matches);
+  useEffect(() => {
+    const query = window.matchMedia(MOBILE);
+    const update = () => setMobile(query.matches);
+    query.addEventListener("change", update);
+    return () => query.removeEventListener("change", update);
+  }, []);
+  return mobile;
+}
+
+/** Sessions (newest first) split into Today / Yesterday / … by last activity. */
+function groupByDate(sessions: Session[]): { label: string; items: Session[] }[] {
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const t0 = today.getTime();
+  const buckets: { label: string; from: number }[] = [
+    { label: "Today", from: t0 },
+    { label: "Yesterday", from: t0 - DAY },
+    { label: "Previous 7 days", from: t0 - 7 * DAY },
+    { label: "Previous 30 days", from: t0 - 30 * DAY },
+    { label: "Older", from: -Infinity },
+  ];
+  const groups = buckets.map((b) => ({ label: b.label, items: [] as Session[] }));
+  for (const s of sessions) {
+    const t = new Date(s.updated_at).getTime();
+    groups[buckets.findIndex((b) => t >= b.from)].items.push(s);
+  }
+  return groups.filter((g) => g.items.length > 0);
+}
+
+function initials(id: string): string {
+  const words = id.replace(/[@._-]+/g, " ").trim().split(/\s+/);
+  const letters = words.length > 1 ? words[0][0] + words[1][0] : id.slice(0, 2);
+  return letters.toUpperCase() || "?";
+}
+
 export default function Sidebar(props: Props) {
   const { sessions, activeId, open, onClose } = props;
+  const isMobile = useIsMobile();
+  const collapsed = props.collapsed && !isMobile;
   const [query, setQuery] = useState("");
+  const search = useRef<HTMLInputElement>(null);
   const needle = query.trim().toLowerCase();
   const shown = needle ? sessions?.filter((s) => s.title.toLowerCase().includes(needle)) : sessions;
+  const groups = shown ? (needle ? [{ label: "Results", items: shown }] : groupByDate(shown)) : null;
+
+  // From the rail, "search" opens the sidebar and puts the cursor in the box
+  // once it exists.
+  const focusSearch = useRef(false);
+  const openSearch = () => {
+    focusSearch.current = true;
+    props.onToggleCollapsed();
+  };
+  useEffect(() => {
+    if (!collapsed && focusSearch.current) {
+      focusSearch.current = false;
+      search.current?.focus();
+    }
+  }, [collapsed]);
 
   return (
     <>
@@ -37,60 +100,81 @@ export default function Sidebar(props: Props) {
         )}
       </AnimatePresence>
 
-      <aside className={`sidebar ${open ? "is-open" : ""}`}>
+      <aside className={`sidebar ${open ? "is-open" : ""} ${collapsed ? "is-collapsed" : ""}`}>
         <div className="sidebar-head">
           <span className="wordmark">Autopilot</span>
+          <button
+            className="icon-btn only-desktop"
+            onClick={props.onToggleCollapsed}
+            aria-label={collapsed ? "Open sidebar" : "Close sidebar"}
+            title={collapsed ? "Open sidebar" : "Close sidebar"}
+          >
+            {collapsed ? <PanelLeftOpen size={18} /> : <PanelLeftClose size={18} />}
+          </button>
           <button className="icon-btn only-mobile" onClick={onClose} aria-label="Close menu">
             <X size={16} />
           </button>
         </div>
 
-        <button className="nav-item new-chat" onClick={props.onNew}>
+        <button className="new-chat" onClick={props.onNew} title="New chat">
           <span className="new-chat-icon">
-            <Plus size={14} strokeWidth={2.5} />
+            <Plus size={15} strokeWidth={2.5} />
           </span>
-          New chat
+          <span className="sidebar-text">New chat</span>
         </button>
 
-        <label className="search">
-          <Search size={14} />
-          <input
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            onKeyDown={(e) => e.key === "Escape" && setQuery("")}
-            placeholder="Search chats"
-            aria-label="Search chats"
-            spellCheck={false}
-          />
-          {query && (
-            <button className="search-clear" onClick={() => setQuery("")} aria-label="Clear search">
-              <X size={12} />
-            </button>
-          )}
-        </label>
-
-        <div className="sidebar-label">{needle ? "Results" : "Recents"}</div>
+        {collapsed ? (
+          <button className="rail-btn" onClick={openSearch} aria-label="Search chats" title="Search chats">
+            <Search size={17} />
+          </button>
+        ) : (
+          <label className="search">
+            <Search size={15} />
+            <input
+              ref={search}
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              onKeyDown={(e) => e.key === "Escape" && setQuery("")}
+              placeholder="Search chats"
+              aria-label="Search chats"
+              spellCheck={false}
+            />
+            {query && (
+              <button className="search-clear" onClick={() => setQuery("")} aria-label="Clear search">
+                <X size={12} />
+              </button>
+            )}
+          </label>
+        )}
 
         <nav className="session-list" aria-label="Conversations">
-          {shown == null ? (
-            Array.from({ length: 5 }, (_, i) => (
-              <div key={i} className="session-skeleton shimmer" style={{ width: `${82 - i * 9}%` }} />
-            ))
-          ) : shown.length === 0 ? (
+          {groups == null ? (
+            <>
+              <div className="sidebar-label">Recents</div>
+              {Array.from({ length: 5 }, (_, i) => (
+                <div key={i} className="session-skeleton shimmer" style={{ width: `${82 - i * 9}%` }} />
+              ))}
+            </>
+          ) : groups.length === 0 ? (
             <p className="session-empty">{needle ? "No matching chats" : "No conversations yet"}</p>
           ) : (
-            <AnimatePresence initial={false}>
-              {shown.map((s) => (
-                <SessionRow
-                  key={s.id}
-                  session={s}
-                  active={s.id === activeId}
-                  onOpen={() => props.onOpen(s.id)}
-                  onRename={(title) => props.onRename(s.id, title)}
-                  onDelete={() => props.onDelete(s.id)}
-                />
-              ))}
-            </AnimatePresence>
+            groups.map((group) => (
+              <section key={group.label} className="session-group">
+                <div className="sidebar-label">{group.label}</div>
+                <AnimatePresence initial={false}>
+                  {group.items.map((s) => (
+                    <SessionRow
+                      key={s.id}
+                      session={s}
+                      active={s.id === activeId}
+                      onOpen={() => props.onOpen(s.id)}
+                      onRename={(title) => props.onRename(s.id, title)}
+                      onDelete={() => props.onDelete(s.id)}
+                    />
+                  ))}
+                </AnimatePresence>
+              </section>
+            ))
           )}
         </nav>
 
@@ -168,6 +252,7 @@ function SessionRow(props: {
           onClick={props.onOpen}
           onDoubleClick={startRename}
           title={props.session.title}
+          aria-current={props.active ? "page" : undefined}
         >
           {props.session.title}
         </button>
@@ -211,16 +296,23 @@ function Footer(props: { userId: string; online: boolean | null; onUserId(id: st
 
   return (
     <div className="sidebar-foot">
-      <span className={`dot ${dot}`} title={status} aria-label={status} />
-      <input
-        className="user-input"
-        value={draft}
-        onChange={(e) => setDraft(e.target.value)}
-        onBlur={commit}
-        onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
-        aria-label="User id"
-        spellCheck={false}
-      />
+      <span className="avatar" title={`${props.userId} · ${status}`}>
+        {initials(props.userId)}
+        <span className={`avatar-dot ${dot}`} aria-label={status} />
+      </span>
+      <div className="foot-text sidebar-text">
+        <input
+          className="user-input"
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          onBlur={commit}
+          onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
+          aria-label="User id"
+          title="User id (click to change)"
+          spellCheck={false}
+        />
+        <span className="foot-status">{status}</span>
+      </div>
     </div>
   );
 }

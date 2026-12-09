@@ -1,19 +1,23 @@
 import { AnimatePresence, motion } from "motion/react";
 import { AlertCircle, RotateCcw, WifiOff } from "lucide-react";
-import Markdown from "react-markdown";
-import remarkGfm from "remark-gfm";
-import type { AssistantTurn } from "../types";
+import type { ApprovalDecision, AssistantTurn } from "../types";
 import ActivityBlock from "./ActivityBlock";
+import ApprovalCard from "./ApprovalCard";
 import CopyButton from "./CopyButton";
+import MarkdownView from "./MarkdownView";
 
 interface Props {
   turn: AssistantTurn;
   /** Only the latest reply can be regenerated, and not while one is running. */
   canRegenerate: boolean;
   onRegenerate(): void;
+  onDecide(approvalId: string, decision: ApprovalDecision): Promise<void>;
 }
 
-export default function AssistantMessage({ turn, canRegenerate, onRegenerate }: Props) {
+export default function AssistantMessage({ turn, canRegenerate, onRegenerate, onDecide }: Props) {
+  const waiting = turn.activity.flatMap((a) =>
+    a.kind === "tool" && a.step.approval?.state === "pending" ? [a.step] : [],
+  );
   const toolRunning = turn.activity.some((a) => a.kind === "tool" && !a.step.done);
   const active = turn.streaming && (turn.thinkMs === undefined || toolRunning);
   const showActivity = turn.activity.length > 0 || active;
@@ -43,9 +47,15 @@ export default function AssistantMessage({ turn, canRegenerate, onRegenerate }: 
           )}
         </AnimatePresence>
 
+        <AnimatePresence initial={false}>
+          {waiting.map((step) => (
+            <ApprovalCard key={step.approval!.id} step={step} onDecide={onDecide} />
+          ))}
+        </AnimatePresence>
+
         {turn.text && (
           <div className="md">
-            <Markdown remarkPlugins={[remarkGfm]}>{turn.text}</Markdown>
+            <MarkdownView text={turn.text} />
           </div>
         )}
 

@@ -22,6 +22,17 @@ export interface ApiMessage {
   created_at: string;
 }
 
+export type ApprovalDecision = "approve" | "deny" | "always";
+
+/** A tool call that changes data waits for the user to allow it. */
+export interface Approval {
+  id: string;
+  /** pending until answered; timeout and cancelled count as denied. */
+  state: "pending" | ApprovalDecision | "timeout" | "cancelled";
+  /** The validated arguments the tool will run with (JSON). */
+  args: string;
+}
+
 /** One tool call the assistant made during a turn. */
 export interface Step {
   id: string;
@@ -29,6 +40,11 @@ export interface Step {
   args: string;
   result?: string;
   done: boolean;
+  approval?: Approval;
+  /** The tool failed (error or no response in time). */
+  failed?: boolean;
+  /** Set while an attempt failed and another is coming. */
+  retry?: { attempt: number; attempts: number; reason: string };
 }
 
 export type Activity = { kind: "thought"; text: string } | { kind: "tool"; step: Step };

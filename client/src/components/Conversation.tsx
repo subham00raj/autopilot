@@ -1,6 +1,6 @@
 import { motion } from "motion/react";
 import { useEffect, useRef } from "react";
-import type { Turn } from "../types";
+import type { ApprovalDecision, Turn } from "../types";
 import AssistantMessage from "./AssistantMessage";
 import UserMessage from "./UserMessage";
 
@@ -11,9 +11,10 @@ interface Props {
   busy: boolean;
   onEdit(userTurn: number, text: string): void;
   onRegenerate(): void;
+  onDecide(approvalId: string, decision: ApprovalDecision): Promise<void>;
 }
 
-export default function Conversation({ turns, loading, busy, onEdit, onRegenerate }: Props) {
+export default function Conversation({ turns, loading, busy, onEdit, onRegenerate, onDecide }: Props) {
   const scroller = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
 
@@ -62,6 +63,7 @@ export default function Conversation({ turns, loading, busy, onEdit, onRegenerat
                   turn={turn}
                   canRegenerate={i === lastAssistant && !busy && userIndex >= 0}
                   onRegenerate={onRegenerate}
+                  onDecide={onDecide}
                 />
               );
             });
