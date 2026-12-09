@@ -17,42 +17,8 @@ function duration(ms: number): string {
   return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`;
 }
 
-/** Shown, rotating, while the model works with nothing specific to report yet. */
-const SPINNER_VERBS = [
-  "Accomplishing", "Actioning", "Actualizing", "Architecting", "Baking", "Beaming", "Beboppin'", "Befuddling",
-  "Billowing", "Blanching", "Bloviating", "Boogieing", "Boondoggling", "Booping", "Bootstrapping", "Brewing",
-  "Burrowing", "Calculating", "Canoodling", "Caramelizing", "Cascading", "Catapulting", "Cerebrating", "Channeling",
-  "Channelling", "Choreographing", "Churning", "Clauding", "Coalescing", "Cogitating", "Combobulating", "Composing",
-  "Computing", "Concocting", "Considering", "Contemplating", "Cooking", "Crafting", "Creating", "Crunching", "Crystallizing",
-  "Cultivating", "Deciphering", "Deliberating", "Determining", "Dilly-dallying", "Discombobulating", "Doing", "Doodling",
-  "Drizzling", "Ebbing", "Effecting", "Elucidating", "Embellishing", "Enchanting", "Envisioning", "Evaporating", "Fermenting",
-  "Fiddle-faddling", "Finagling", "Flambeing", "Flibbertigibbeting", "Flowing", "Flummoxing", "Fluttering",
-  "Forging", "Forming", "Frolicking", "Frosting", "Gallivanting", "Galloping", "Garnishing", "Generating",
-  "Germinating", "Gitifying", "Grooving", "Gusting", "Harmonizing", "Hashing", "Hatching", "Herding",
-  "Honking", "Hullaballooing", "Hyperspacing", "Ideating", "Imagining", "Improvising", "Incubating",
-  "Inferring", "Infusing", "Ionizing", "Jitterbugging", "Julienning", "Kneading", "Leavening", "Levitating",
-  "Lollygagging", "Manifesting", "Marinating", "Meandering", "Metamorphosing", "Misting", "Moonwalking",
-  "Moseying", "Mulling", "Mustering", "Musing", "Nebulizing", "Nesting", "Newspapering", "Noodling",
-  "Nucleating", "Orbiting", "Orchestrating", "Osmosing", "Perambulating", "Percolating", "Perusing",
-  "Philosophising", "Photosynthesizing", "Pollinating", "Pondering", "Pontificating", "Pouncing",
-  "Precipitating", "Prestidigitating", "Processing", "Proofing", "Propagating", "Puttering", "Puzzling",
-  "Quantumizing", "Razzle-dazzling", "Razzmatazzing", "Recombobulating", "Reticulating", "Roosting",
-  "Ruminating", "Sauteing", "Scampering", "Schlepping", "Scurrying", "Seasoning", "Shenaniganing",
-  "Shimmying", "Simmering", "Skedaddling", "Sketching", "Slithering", "Smooshing", "Sock-hopping",
-  "Spelunking", "Spinning", "Sprouting", "Stewing", "Sublimating", "Swirling", "Swooping", "Symbioting",
-  "Synthesizing", "Tempering", "Thinking", "Thundering", "Tinkering", "Tomfoolering", "Topsy-turvying",
-  "Transfiguring", "Transmuting", "Twisting", "Undulating", "Unfurling", "Unravelling"
-];
-
-/** How long each spinner verb stays up. */
-const VERB_MS = 2800;
-
-/** Spinner glyph frames, played forwards then backwards. */
-const FRAMES = ["·", "✢", "✳", "✶", "✻", "✽", "✻", "✶", "✳", "✢"];
-
 /** What the assistant is doing right now, or null before it has said
- *  anything (a spinner verb is shown then). Verbs only fill the wait before
- *  the first thought. */
+ *  anything ("Thinking…" is shown then). */
 function headline(activity: Activity[], active: boolean): string | null {
   const last = activity.at(-1);
   if (!last) return active ? null : "Thinking";
@@ -67,7 +33,7 @@ function headline(activity: Activity[], active: boolean): string | null {
     if (last.kind === "thought") return last.text;
     if (!last.step.done) return `Using ${prettyToolName(last.step.name)}`;
     // A finished tool: the model is reading its result. Once it has started
-    // thinking, keep its latest thought up rather than going back to verbs.
+    // thinking, keep its latest thought up rather than going back to "Thinking…".
     const thought = activity.findLast((a) => a.kind === "thought");
     return thought?.kind === "thought" ? thought.text : null;
   }
@@ -80,30 +46,13 @@ function headline(activity: Activity[], active: boolean): string | null {
 
 const sentence = (text: string) => text.trim().replace(/[.…]*$/, ".");
 
-/** A spinner verb that changes every few seconds, starting at a random one. */
-function useSpinnerVerb(running: boolean): string {
-  const [index, setIndex] = useState(() => Math.floor(Math.random() * SPINNER_VERBS.length));
-  useEffect(() => {
-    if (!running) return;
-    const timer = setInterval(() => {
-      // Jump ahead by a random step so the order doesn't feel scripted.
-      setIndex((i) => (i + 1 + Math.floor(Math.random() * (SPINNER_VERBS.length - 1))) % SPINNER_VERBS.length);
-    }, VERB_MS);
-    return () => clearInterval(timer);
-  }, [running]);
-  return SPINNER_VERBS[index];
-}
-
-/** The animated glyph beside the working line. */
+/** Three bars rising and falling beside the working line (CSS-animated). */
 function Spinner() {
-  const [frame, setFrame] = useState(0);
-  useEffect(() => {
-    const timer = setInterval(() => setFrame((f) => (f + 1) % FRAMES.length), 120);
-    return () => clearInterval(timer);
-  }, []);
   return (
     <span className="act-spinner" aria-hidden="true">
-      {FRAMES[frame]}
+      <i />
+      <i />
+      <i />
     </span>
   );
 }
@@ -124,9 +73,8 @@ export default function ActivityBlock({ activity, active, startedAt, thinkMs }: 
   }, [active]);
 
   const specific = headline(activity, active);
-  const verb = useSpinnerVerb(active && specific === null);
   // Finished: the summary ("Used …" or the last thought). Working: what's
-  // happening, or a spinner verb while there is nothing to say yet.
+  // happening, or "Thinking…" while there is nothing to say yet.
   const title = active ? null : (specific ?? "Thinking");
   const canOpen = activity.length > 0;
   const elapsed = thinkMs ?? (startedAt ? Date.now() - startedAt : undefined);
@@ -142,18 +90,16 @@ export default function ActivityBlock({ activity, active, startedAt, thinkMs }: 
         {active ? (
           <span className="act-working">
             <Spinner />
-            {/* The verb fills the wait only until there is something real to
-                say; a thought or tool replaces it at once. */}
             <AnimatePresence mode="wait" initial={false}>
               <motion.span
-                key={specific ?? verb}
-                className={`${specific ? "act-status" : "act-verb"} shimmer-text`}
+                key={specific ?? "thinking"}
+                className={`${specific ? "act-status" : "act-wait"} shimmer-text`}
                 initial={{ opacity: 0, y: 6 }}
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -6 }}
                 transition={{ duration: 0.15 }}
               >
-                {specific ?? `${verb}…`}
+                {specific ?? "Thinking…"}
               </motion.span>
             </AnimatePresence>
           </span>

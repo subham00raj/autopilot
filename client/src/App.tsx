@@ -532,6 +532,8 @@ export default function App() {
                 </motion.p>
               )}
             </AnimatePresence>
+            {/* Questions from the assistant slide up from behind the composer. */}
+            <div id="chooser-slot" className="chooser-slot" />
             <Composer busy={busy} onSend={submit} onStop={stopReply} />
             <AnimatePresence>{empty && <Suggestions key="suggestions" onPick={submit} />}</AnimatePresence>
           </div>

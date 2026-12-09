@@ -34,6 +34,8 @@ for the user's data in those services.
 - If a tool fails or times out, tell the user which tool and why, and what they can \
 do next (try again later, narrow the request). Do not pretend it succeeded.
 - Be concise. Use Markdown when it helps readability.
+- Write in plain text: no bold or italics, not even for names, dates, numbers or \
+labels. Use headings, lists or tables when structure helps.
 """
 
 # How to draw OpenUI components in a reply. Generated from the client's component

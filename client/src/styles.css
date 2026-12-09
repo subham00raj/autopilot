@@ -673,7 +673,7 @@ button {
 /* Reply Markdown. Scoped so it doesn't restyle the OpenUI components
    drawn inside a reply (their tables, lists and headings). */
 @scope (.md) to (.openui-block) {
-  .md {
+  :scope {
     font-family: var(--serif);
     font-size: 16px;
     line-height: 1.6;
@@ -681,15 +681,15 @@ button {
     overflow-wrap: anywhere;
   }
 
-  .md > :first-child {
+  :scope > :first-child {
     margin-top: 0;
   }
 
-  .md > :last-child {
+  :scope > :last-child {
     margin-bottom: 0;
   }
 
-  .is-streaming .md > :last-child::after {
+  .is-streaming :scope > :last-child::after {
     content: "";
     display: inline-block;
     width: 7px;
@@ -708,61 +708,61 @@ button {
     }
   }
 
-  .md h1,
-  .md h2,
-  .md h3,
-  .md h4 {
+  :scope h1,
+  :scope h2,
+  :scope h3,
+  :scope h4 {
     margin: 1.1em 0 0.35em;
     font-weight: 600;
     line-height: 1.3;
   }
 
-  .md h1 {
+  :scope h1 {
     font-size: 1.45em;
   }
 
-  .md h2 {
+  :scope h2 {
     font-size: 1.25em;
   }
 
-  .md h3 {
+  :scope h3 {
     font-size: 1.1em;
   }
 
-  .md p,
-  .md ul,
-  .md ol {
+  :scope p,
+  :scope ul,
+  :scope ol {
     margin: 0.5em 0;
   }
 
-  .md ul,
-  .md ol {
+  :scope ul,
+  :scope ol {
     padding-left: 1.4em;
   }
 
-  .md li + li {
+  :scope li + li {
     margin-top: 0.15em;
   }
 
-  .md li > p {
+  :scope li > p {
     margin: 0.25em 0;
   }
 
-  .md a {
+  :scope a {
     color: inherit;
     text-decoration-color: var(--faint);
     text-underline-offset: 3px;
   }
 
-  .md a:hover {
+  :scope a:hover {
     text-decoration-color: var(--ink);
   }
 
-  .md strong {
+  :scope strong {
     font-weight: 600;
   }
 
-  .md code {
+  :scope code {
     padding: 1px 5px;
     border-radius: 5px;
     background: var(--fill);
@@ -770,7 +770,7 @@ button {
     font-size: 0.82em;
   }
 
-  .md pre {
+  :scope pre {
     margin: 0.75em 0;
     padding: 14px 16px;
     border: 1px solid var(--line);
@@ -781,20 +781,20 @@ button {
     line-height: 1.55;
   }
 
-  .md pre code {
+  :scope pre code {
     padding: 0;
     background: none;
     font-size: 0.88em;
   }
 
-  .md blockquote {
+  :scope blockquote {
     margin: 0.75em 0;
     padding-left: 14px;
     border-left: 2px solid var(--line);
     color: var(--ink-2);
   }
 
-  .md table {
+  :scope table {
     width: 100%;
     margin: 0.75em 0;
     border-collapse: collapse;
@@ -802,18 +802,18 @@ button {
     font-size: 14px;
   }
 
-  .md th,
-  .md td {
+  :scope th,
+  :scope td {
     padding: 8px 10px;
     border-bottom: 1px solid var(--line);
     text-align: left;
   }
 
-  .md th {
+  :scope th {
     font-weight: 600;
   }
 
-  .md hr {
+  :scope hr {
     margin: 1.2em 0;
     border: 0;
     border-top: 1px solid var(--line);
@@ -910,17 +910,50 @@ button {
 
 /* Claude-style working glyph; fixed width so the text doesn't jiggle. */
 .act-spinner {
-  display: inline-block;
+  display: inline-flex;
   flex: none;
-  width: 1.1em;
-  margin-right: 2px;
-  color: var(--ink);
-  font-size: 13px;
-  font-variant-emoji: text;
-  text-align: center;
+  align-items: center;
+  gap: 2px;
+  height: 12px;
+  margin-right: 8px;
 }
 
-/* Working: "✻ Crunching…", then "✻ Comparing quarterly NPS" once a thought arrives. */
+.act-spinner i {
+  width: 2.5px;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--ink);
+  animation: act-bars 1s ease-in-out infinite;
+}
+
+.act-spinner i:nth-child(2) {
+  animation-delay: 0.12s;
+}
+
+.act-spinner i:nth-child(3) {
+  animation-delay: 0.24s;
+}
+
+@keyframes act-bars {
+  0%,
+  100% {
+    transform: scaleY(0.35);
+    opacity: 0.4;
+  }
+  50% {
+    transform: scaleY(1);
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .act-spinner i {
+    animation: none;
+    opacity: 0.6;
+  }
+}
+
+/* Working: bars + "Thinking…", then bars + the latest thought once one arrives. */
 .act-working {
   display: inline-flex;
   align-items: center;
@@ -928,7 +961,7 @@ button {
   max-width: 100%;
 }
 
-.act-verb {
+.act-wait {
   flex: none;
   white-space: nowrap;
 }
@@ -1485,7 +1518,16 @@ button {
   color: var(--ink);
 }
 
-/* The model wraps everything in a Card; the container above already is one. */
+/* The model wraps everything in a Card; the container above already is one.
+   Cards nested inside it (grid panels) keep a light frame. */
+.openui-block .openui-card .openui-card {
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--bg);
+  gap: 12px;
+}
+
 .openui-block .openui-card {
   padding: 0;
   border: 0;
@@ -1571,6 +1613,64 @@ button {
   display: none;
 }
 
+/* Rows of charts or cards: two columns, one when narrow; an odd last
+   panel takes the full width. */
+.openui-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+  align-items: stretch;
+}
+
+.openui-grid > * {
+  min-width: 0;
+}
+
+.openui-grid > :last-child:nth-child(odd):not(:first-child) {
+  grid-column: 1 / -1;
+}
+
+/* Links never appear as raw URLs: every link in a component, including
+   Markdown links in text, is drawn as a small button. */
+.openui-block a,
+.openui-link-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+  font-family: var(--sans);
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.5;
+  color: var(--ink);
+  text-decoration: none;
+  white-space: nowrap;
+  vertical-align: middle;
+  transition: background 0.12s, border-color 0.12s;
+}
+
+.openui-block a:hover,
+.openui-link-button:hover {
+  border-color: var(--faint);
+  background: var(--hover);
+}
+
+.openui-link-button {
+  align-self: flex-start;
+}
+
+.openui-link-button__icon,
+.openui-block a:not(.openui-link-button)::after {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.openui-block a:not(.openui-link-button)::after {
+  content: "↗";
+}
+
 /* Tables */
 .openui-block table {
   font-size: 13px;
@@ -1597,42 +1697,197 @@ button {
   border-radius: 10px;
 }
 
-/* FollowUpBlock is used as a chooser under the model's own question, so its
-   built-in "Related Queries" heading is wrong there. */
-.openui-follow-up-block__header {
+/* A chooser that can no longer be answered. */
+.openui-block.is-locked form {
+  opacity: 0.55;
+}
+
+/* A block that only asked a question (shown in the tray, not inline). */
+.openui-block.is-empty {
   display: none;
 }
 
-/* Pick-one options: a row per option that reads as clickable. */
-.openui-follow-up-item {
-  border-radius: 8px;
-  padding-inline: 10px !important;
-  cursor: pointer;
-  transition: background 0.15s;
+/* An asked question once its tray is gone: plain text, no frame. */
+.openui-block:has(.ask-record) {
+  padding: 0;
+  border: 0;
 }
 
-.openui-follow-up-item:hover {
+.ask-record {
+  margin: 0;
+  font-family: var(--serif);
+  font-size: 16px;
+  line-height: 1.6;
+  color: var(--ink);
+}
+
+/* ---- Question tray: slides up from behind the composer ---- */
+
+.chooser-slot {
+  position: relative;
+}
+
+/* Sits on the tray's lower edge, so the tray seems to come out of it. */
+.composer {
+  position: relative;
+  z-index: 1;
+}
+
+.tray {
+  margin-bottom: -22px;
+  padding: 14px 8px 30px;
+  border: 1px solid var(--line);
+  border-bottom: 0;
+  border-radius: 20px 20px 0 0;
+  background: var(--panel);
+}
+
+.tray-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 0 6px 8px 12px;
+}
+
+.tray-question {
+  flex: 1;
+  margin: 3px 0 0;
+  font-size: 14.5px;
+  font-weight: 500;
+  line-height: 1.45;
+  color: var(--ink);
+}
+
+.tray-close {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.tray-close:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+.tray-options {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 46vh;
+  overflow-y: auto;
+}
+
+.tray-option {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 42px;
+  padding: 7px 12px;
+  border: 0;
+  border-radius: 12px;
+  background: none;
+  font: inherit;
+  font-size: 14px;
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.12s;
+}
+
+.tray-option:hover,
+.tray-option.is-picked {
   background: var(--hover);
 }
 
-.openui-follow-up-item::after {
-  content: "→";
-  margin-left: 8px;
+.tray-key {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--bg);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.tray-key.is-box {
+  width: 18px;
+  height: 18px;
+  margin: 3px;
+  border-color: var(--faint);
+  border-radius: 5px;
+}
+
+.tray-option.is-picked .tray-key.is-box {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: var(--bg);
+}
+
+.tray-label {
+  flex: 1;
+  min-width: 0;
+}
+
+.tray-other .tray-label {
   color: var(--muted);
 }
 
-.openui-block.is-locked .openui-follow-up-item {
-  cursor: default;
+.tray-other.is-typing {
+  background: var(--bg);
+  box-shadow: inset 0 0 0 1px var(--line);
+  cursor: text;
 }
 
-.openui-block.is-locked .openui-follow-up-item:hover {
+.tray-other input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: 0;
   background: none;
+  font: inherit;
+  color: var(--ink);
 }
 
-/* A chooser that can no longer be answered. */
-.openui-block.is-locked form,
-.openui-block.is-locked .openui-follow-up-block {
-  opacity: 0.55;
+.tray-other .send {
+  width: 28px;
+  height: 28px;
+}
+
+.tray-foot {
+  display: flex;
+  justify-content: flex-end;
+  padding: 8px 6px 0;
+}
+
+.tray-continue {
+  padding: 7px 16px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--ink);
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--bg);
+  cursor: pointer;
+}
+
+.tray-continue:disabled {
+  background: var(--line);
+  color: var(--faint);
+  cursor: default;
 }
 
 .preview-md {

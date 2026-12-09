@@ -3,7 +3,7 @@ The chat renders a ```openui fenced code block as a live component, written in o
 
 Use one in two cases:
 - Data clearer shown than read (a trend, a comparison, a breakdown, a KPI summary, more than ~8 rows): write a short text summary of the key findings, then one ```openui block.
-- A choice the user must make from known options: ask in text, then one ```openui chooser block.
+- A choice the user must make from known options: one ```openui AskUser block (a Form only for 2–3 fields).
 
 Do not use one for prose, lists, simple answers or a single number. Most replies need no component.
 
@@ -26,13 +26,14 @@ Props marked `$binding<type>` accept a `$variable` reference for two-way binding
 
 ### Layout
 Stack(children: any[], direction?: "row" | "column", gap?: "none" | "xs" | "s" | "m" | "l" | "xl" | "2xl", align?: "start" | "center" | "end" | "stretch" | "baseline", justify?: "start" | "center" | "end" | "between" | "around" | "evenly", wrap?: boolean) — Flex container. direction: "row"|"column" (default "column"). gap: "none"|"xs"|"s"|"m"|"l"|"xl"|"2xl" (default "m"). align: "start"|"center"|"end"|"stretch"|"baseline". justify: "start"|"center"|"end"|"between"|"around"|"evenly".
-Card(children: (TextContent | CardHeader | Callout | Separator | HorizontalBarChart | PieChart | RadialChart | AreaChart | BarChart | LineChart | Table | TagBlock | Form | Buttons | InlineHeader | OverviewCardBlock | Tabs | Stack | FollowUpBlock)[], variant?: "card" | "sunk" | "clear", direction?: "row" | "column", gap?: "none" | "xs" | "s" | "m" | "l" | "xl" | "2xl", align?: "start" | "center" | "end" | "stretch" | "baseline", justify?: "start" | "center" | "end" | "between" | "around" | "evenly", wrap?: boolean) — Styled container. variant: "card" (default, elevated) | "sunk" (recessed) | "clear" (transparent). Always full width. Accepts all Stack flex params (default: direction "column"). Cards flex to share space in row/wrap layouts.
+Card(children: (TextContent | CardHeader | Callout | Separator | HorizontalBarChart | PieChart | RadialChart | AreaChart | BarChart | LineChart | Table | TagBlock | Form | Buttons | InlineHeader | OverviewCardBlock | Tabs | Stack | AskUser | LinkButton)[], variant?: "card" | "sunk" | "clear", direction?: "row" | "column", gap?: "none" | "xs" | "s" | "m" | "l" | "xl" | "2xl", align?: "start" | "center" | "end" | "stretch" | "baseline", justify?: "start" | "center" | "end" | "between" | "around" | "evenly", wrap?: boolean) — Styled container. variant: "card" (default, elevated) | "sunk" (recessed) | "clear" (transparent). Always full width. Accepts all Stack flex params (default: direction "column"). Cards flex to share space in row/wrap layouts.
 CardHeader(title?: string, subtitle?: string) — Header with optional title and subtitle
 InlineHeader(heading: string, description?: string) — Compact section heading with an optional one-line description, for use inside cards.
 Separator(orientation?: "horizontal" | "vertical", decorative?: boolean) — Visual divider between content sections
 Tabs(items: TabItem[]) — Tabbed container
 TabItem(value: string, trigger: string, content: (TextContent | CardHeader | Callout | Separator | HorizontalBarChart | PieChart | RadialChart | AreaChart | BarChart | LineChart | Table | TagBlock | Form | Buttons | InlineHeader | OverviewCardBlock)[]) — value is unique id, trigger is tab label, content is array of components
 Wrap the component in one Card with a CardHeader; use Stack(…, "row", "m", "start", "start", true) for side-by-side items.
+Several charts: put each in its own Card([CardHeader(title), chart], "sunk") inside one Stack(cards, "row"); it is laid out as a grid, two per row. Up to 4 charts; keep each to about 10 bars (top items), sorted by value.
 Use Tabs for alternative views of the same data (e.g. chart vs table).
 
 ### Text
@@ -41,7 +42,9 @@ Callout(variant: "info" | "warning" | "error" | "success" | "neutral", title: st
 TagBlock(tags: string[], size?: "sm" | "md" | "lg") — tags is an array of strings; optional size sm | md | lg
 Text(variant?: "text" | "number", value: string, subtext?: string, subtextVariant?: "text" | "number" | "metric", size?: "xs" | "sm" | "md" | "lg") — Plain text line with optional subtext. variant 'number' uses tabular number styling; subtextVariant 'metric' colors a leading +/- subtext green/red.
 BoldText(variant?: "text" | "number", value: string, subtext?: string, subtextVariant?: "text" | "number" | "metric", size?: "xs" | "sm" | "md" | "lg") — Emphasized (bold) text line with optional subtext. variant 'number' uses tabular number styling; subtextVariant 'metric' colors a leading +/- subtext green/red.
+LinkButton(label: string, url: string) — A button that opens a URL in a new tab; the only way to show a link
 Icon(name: string, category?: string) — A lucide icon by kebab-case name (e.g. 'circle-check'). Optional category picks a topical fallback when the name doesn't resolve.
+Never show a URL as text. Every link is a LinkButton(label, url) with a short label that says where it goes, e.g. LinkButton("Open in Xebo", url). In a Table, give links their own column of LinkButtons: Col("Link", [LinkButton("Open", url1), LinkButton("Open", url2)]).
 Text and BoldText are only used inside OverviewCardItem, not directly in a Card or Stack.
 Never use Icon.
 
@@ -67,8 +70,7 @@ A row of headline numbers: OverviewCardBlock with 2–4 OverviewCardItems of the
 MetricIndicatorInline's trend value is always shown as a percent: use it only for a percentage change. Write point or count changes in the subtext instead, e.g. MetricIndicatorInline("36", "−2 pts vs Q3").
 
 ### Choosers
-FollowUpBlock(items: FollowUpItem[]) — List of clickable follow-up suggestions placed at the end of a response
-FollowUpItem(text: string) — Clickable follow-up suggestion — when clicked, sends text as user message
+AskUser(question: string, options: string[], multiple?: boolean) — Asks the user one question with known options, shown above the input box as clickable rows plus a free-text row
 Form(name: string, buttons: Buttons, fields?: FormControl[]) — Form container with fields and explicit action buttons
 FormControl(label: string, input: Select | CheckBoxGroup | RadioGroup | Chips | OptionCards, hint?: string) — Field with label, input component, and optional hint text
 Buttons(buttons: Button[], direction?: "row" | "column") — Group of Button components. direction: "row" (default) | "column".
@@ -83,13 +85,13 @@ CheckBoxGroup(name: string, items: CheckBoxItem[], rules?: {required?: boolean, 
 CheckBoxItem(label: string, description: string, name: string, defaultChecked?: boolean)
 Select(name: string, items: SelectItem[], placeholder?: string, rules?: {required?: boolean, email?: boolean, url?: boolean, numeric?: boolean, min?: number, max?: number, minLength?: number, maxLength?: number, pattern?: string}, value?: $binding<string>, size?: "small" | "medium" | "large")
 SelectItem(value: string, label: string) — Option for Select
-Use a chooser when you need the user to pick from known options before you can continue. Ask the question in text first.
+Use a chooser when you need the user to pick from known options before you can continue.
 Every option must come from tool results or the conversation. Never invent options; if you don't know them, find them with tools or ask in text.
 Ask only what you need for the next step: at most 3 fields. Settle the rest with sensible defaults and say which you used.
-Pick one of a few options (2–6), each a full answer: FollowUpBlock of FollowUpItems; a click sends that item's text as the user's reply.
-Anything else (multiple picks, several fields, or more than 6 options): one Form(name, Buttons([Button(label)]), [controls]) with a FormControl per field and a single submit Button whose label says what happens, e.g. "Build dashboard". On submit the user's reply is the button label followed by each field name and the chosen values, so give fields readable names and option values readable text (value = label).
+One question (the usual case): AskUser(question, options, multiple?) as the whole program: root = Stack([AskUser(...)]). It opens above the input box with each option as a row and a free-text row of its own, so never add an "Other" option. 2–8 options, each a full answer; set multiple to true when the user may pick several. A pick is sent as the user's reply. The tray shows the question, so never write the question (or the options) in text as well: the reply is either just the block, or one sentence of new context (e.g. what you found) followed by the block.
+Two or three fields at once: one Form(name, Buttons([Button(label)]), [controls]) with a FormControl per field and a single submit Button whose label says what happens, e.g. "Build dashboard". On submit the user's reply is the button label followed by each field name and the chosen values, so give fields readable names and option values readable text (value = label).
 Field choice: Chips for short labels; OptionCards when each option needs a subtitle (omit topContent); RadioGroup for one pick with descriptions; CheckBoxGroup for several picks with descriptions; Select for a long single-pick list.
-A chooser is the whole component: Stack([Card([CardHeader(...), chooser])]). Do not add choosers to data components, and never add follow-up suggestions after an answer.
+A Form is the whole component: Stack([Card([CardHeader(...), form])]). Do not add choosers to data components, and never add follow-up suggestions after an answer.
 
 ## Action — Button Behavior
 
@@ -134,11 +136,18 @@ tableTab = TabItem("table", "Table", [table])
 chart = BarChart(["APAC", "EMEA", "Americas"], [Series("NPS", [44, 35, 31])], "grouped", "Region", "NPS")
 table = Table([Col("Region", ["APAC", "EMEA", "Americas"]), Col("NPS", [44, 35, 31], "number"), Col("Responses", [512, 438, 334], "number")])
 
+root = Stack([ask])
+ask = AskUser("Which survey should the dashboard use?", ["Onboarding 2026", "Q3 Pulse", "Exit survey"])
+
 root = Stack([card])
 card = Card([header, form])
-header = CardHeader("Which surveys should the dashboard include?")
-form = Form("dashboard", buttons, [surveysField])
+header = CardHeader("Set up the dashboard")
+form = Form("dashboard", buttons, [surveysField, periodField])
 surveysField = FormControl("Surveys", surveys)
+periodField = FormControl("Period", period)
+period = Select("period", [p1, p2])
+p1 = SelectItem("Last 30 days", "Last 30 days")
+p2 = SelectItem("Last 90 days", "Last 90 days")
 surveys = Chips("surveys", "multiple", [s1, s2, s3])
 s1 = ChipItem("Onboarding 2026", "Onboarding 2026")
 s2 = ChipItem("Q3 Pulse", "Q3 Pulse")

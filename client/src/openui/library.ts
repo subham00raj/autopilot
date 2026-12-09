@@ -10,8 +10,8 @@
  * Keep it free of JSX and CSS imports so Node can load it directly.
  */
 import { createLibrary, type PromptOptions } from "@openuidev/react-lang";
-import { openuiChatLibrary, openuiLibrary } from "@openuidev/react-ui/genui-lib";
-import { BarChart, Buttons, PieChart } from "./overrides.ts";
+import { openuiLibrary } from "@openuidev/react-ui/genui-lib";
+import { AskUser, BarChart, Buttons, LinkButton, PieChart, Stack, Table, TextContent } from "./overrides.ts";
 
 /** The language name of the fenced block that holds a component. */
 export const FENCE = "openui";
@@ -36,13 +36,13 @@ const trimmed = openuiLibrary
   .extend({
     components: { remove: Object.keys(openuiLibrary.components).filter((name) => !KEEP.includes(name)) },
   })
-  // Clickable suggestions from OpenUI's chat library: one click sends the text.
+  // AskUser: one question, answered from a tray above the composer.
   .extend({
     components: {
-      override: [Buttons, BarChart, PieChart],
+      override: [Stack, Buttons, BarChart, PieChart, Table, TextContent],
       add: [
-        { component: openuiChatLibrary.components.FollowUpBlock, slots: ["Card.children"] },
-        openuiChatLibrary.components.FollowUpItem,
+        { component: AskUser, slots: ["Card.children"] },
+        { component: LinkButton, slots: ["Card.children"] },
       ],
     },
   });
@@ -56,13 +56,15 @@ export const library = createLibrary({
       components: ["Stack", "Card", "CardHeader", "InlineHeader", "Separator", "Tabs", "TabItem"],
       notes: [
         "Wrap the component in one Card with a CardHeader; use Stack(…, \"row\", \"m\", \"start\", \"start\", true) for side-by-side items.",
+        "Several charts: put each in its own Card([CardHeader(title), chart], \"sunk\") inside one Stack(cards, \"row\"); it is laid out as a grid, two per row. Up to 4 charts; keep each to about 10 bars (top items), sorted by value.",
         "Use Tabs for alternative views of the same data (e.g. chart vs table).",
       ],
     },
     {
       name: "Text",
-      components: ["TextContent", "Callout", "TagBlock", "Text", "BoldText", "Icon"],
+      components: ["TextContent", "Callout", "TagBlock", "Text", "BoldText", "LinkButton", "Icon"],
       notes: [
+        "Never show a URL as text. Every link is a LinkButton(label, url) with a short label that says where it goes, e.g. LinkButton(\"Open in Xebo\", url). In a Table, give links their own column of LinkButtons: Col(\"Link\", [LinkButton(\"Open\", url1), LinkButton(\"Open\", url2)]).",
         "Text and BoldText are only used inside OverviewCardItem, not directly in a Card or Stack.",
         "Never use Icon.",
       ],
@@ -90,18 +92,18 @@ export const library = createLibrary({
     {
       name: "Choosers",
       components: [
-        "FollowUpBlock", "FollowUpItem", "Form", "FormControl", "Buttons", "Button",
+        "AskUser", "Form", "FormControl", "Buttons", "Button",
         "Chips", "ChipItem", "OptionCards", "OptionCard", "RadioGroup", "RadioItem",
         "CheckBoxGroup", "CheckBoxItem", "Select", "SelectItem",
       ],
       notes: [
-        "Use a chooser when you need the user to pick from known options before you can continue. Ask the question in text first.",
+        "Use a chooser when you need the user to pick from known options before you can continue.",
         "Every option must come from tool results or the conversation. Never invent options; if you don't know them, find them with tools or ask in text.",
         "Ask only what you need for the next step: at most 3 fields. Settle the rest with sensible defaults and say which you used.",
-        "Pick one of a few options (2–6), each a full answer: FollowUpBlock of FollowUpItems; a click sends that item's text as the user's reply.",
-        "Anything else (multiple picks, several fields, or more than 6 options): one Form(name, Buttons([Button(label)]), [controls]) with a FormControl per field and a single submit Button whose label says what happens, e.g. \"Build dashboard\". On submit the user's reply is the button label followed by each field name and the chosen values, so give fields readable names and option values readable text (value = label).",
+        "One question (the usual case): AskUser(question, options, multiple?) as the whole program: root = Stack([AskUser(...)]). It opens above the input box with each option as a row and a free-text row of its own, so never add an \"Other\" option. 2–8 options, each a full answer; set multiple to true when the user may pick several. A pick is sent as the user's reply. The tray shows the question, so never write the question (or the options) in text as well: the reply is either just the block, or one sentence of new context (e.g. what you found) followed by the block.",
+        "Two or three fields at once: one Form(name, Buttons([Button(label)]), [controls]) with a FormControl per field and a single submit Button whose label says what happens, e.g. \"Build dashboard\". On submit the user's reply is the button label followed by each field name and the chosen values, so give fields readable names and option values readable text (value = label).",
         "Field choice: Chips for short labels; OptionCards when each option needs a subtitle (omit topContent); RadioGroup for one pick with descriptions; CheckBoxGroup for several picks with descriptions; Select for a long single-pick list.",
-        "A chooser is the whole component: Stack([Card([CardHeader(...), chooser])]). Do not add choosers to data components, and never add follow-up suggestions after an answer.",
+        "A Form is the whole component: Stack([Card([CardHeader(...), form])]). Do not add choosers to data components, and never add follow-up suggestions after an answer.",
       ],
     },
   ],
@@ -119,11 +121,18 @@ tableTab = TabItem("table", "Table", [table])
 chart = BarChart(["APAC", "EMEA", "Americas"], [Series("NPS", [44, 35, 31])], "grouped", "Region", "NPS")
 table = Table([Col("Region", ["APAC", "EMEA", "Americas"]), Col("NPS", [44, 35, 31], "number"), Col("Responses", [512, 438, 334], "number")])`;
 
-const CHOOSER_EXAMPLE = `root = Stack([card])
+const ASK_EXAMPLE = `root = Stack([ask])
+ask = AskUser("Which survey should the dashboard use?", ["Onboarding 2026", "Q3 Pulse", "Exit survey"])`;
+
+const FORM_EXAMPLE = `root = Stack([card])
 card = Card([header, form])
-header = CardHeader("Which surveys should the dashboard include?")
-form = Form("dashboard", buttons, [surveysField])
+header = CardHeader("Set up the dashboard")
+form = Form("dashboard", buttons, [surveysField, periodField])
 surveysField = FormControl("Surveys", surveys)
+periodField = FormControl("Period", period)
+period = Select("period", [p1, p2])
+p1 = SelectItem("Last 30 days", "Last 30 days")
+p2 = SelectItem("Last 90 days", "Last 90 days")
 surveys = Chips("surveys", "multiple", [s1, s2, s3])
 s1 = ChipItem("Onboarding 2026", "Onboarding 2026")
 s2 = ChipItem("Q3 Pulse", "Q3 Pulse")
@@ -138,7 +147,7 @@ Everything outside the block is ordinary Markdown.
 Use one in two cases:
 - Data clearer shown than read (a trend, a comparison, a breakdown, a KPI summary, more than ~8 rows): write a \
 short text summary of the key findings, then one \`\`\`${FENCE} block.
-- A choice the user must make from known options: ask in text, then one \`\`\`${FENCE} chooser block.
+- A choice the user must make from known options: one \`\`\`${FENCE} AskUser block (a Form only for 2–3 fields).
 
 Do not use one for prose, lists, simple answers or a single number. Most replies need no component.`,
   additionalRules: [
@@ -149,7 +158,7 @@ Do not use one for prose, lists, simple answers or a single number. Most replies
     "Buttons are only a Form's submit button. Never use @OpenUrl, and never add follow-up suggestions or buttons to data components.",
     "Label units and axes.",
   ],
-  examples: [EXAMPLE, CHOOSER_EXAMPLE],
+  examples: [EXAMPLE, ASK_EXAMPLE, FORM_EXAMPLE],
   bindings: false,
   toolCalls: false,
   builtinFunctions: false,
