@@ -1,0 +1,15 @@
+# Secrets stay out of images; compose passes .env at runtime.
+.env
+.git
+.venv
+.claude
+.harness
+.vscode
+client
+logs
+**/__pycache__
+*.egg-info
+.mypy_cache
+.pytest_cache
+.ruff_cache
+.coverage

@@ -33,6 +33,10 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 _ENV_PATTERN = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
 
 
+DEFER_THRESHOLD = 20
+"""Servers with more tools than this defer them unless configured otherwise."""
+
+
 class MCPServerConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -59,6 +63,10 @@ class MCPServerConfig(BaseModel):
     """Prefix for registered tool names. Defaults to ``name``; ``""`` disables it."""
     include_tools: list[str] | None = None
     exclude_tools: list[str] = Field(default_factory=list)
+    defer_loading: bool | None = None
+    """Hide this server's tools until the agent's search_tools finds them.
+    ``None`` (default) defers automatically when the server has more than
+    ``DEFER_THRESHOLD`` tools; ``true``/``false`` force it."""
     connect_timeout: float = 30.0
     call_timeout: float | None = 120.0
 
@@ -79,6 +87,11 @@ class MCPServerConfig(BaseModel):
     @property
     def prefix(self) -> str:
         return self.name if self.tool_prefix is None else self.tool_prefix
+
+    def defers(self, tool_count: int) -> bool:
+        if self.defer_loading is not None:
+            return self.defer_loading
+        return tool_count > DEFER_THRESHOLD
 
     def wants_tool(self, tool_name: str) -> bool:
         if tool_name in self.exclude_tools:

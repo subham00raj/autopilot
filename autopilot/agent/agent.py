@@ -14,6 +14,12 @@ from autopilot.agent.exception import (
     AgentMaxIterationsError,
     AgentToolError,
 )
+from autopilot.agent.tool_search import (
+    SEARCH_TOOL_NAME,
+    describe_found,
+    find_tools,
+    search_tools_spec,
+)
 from autopilot.agent.types import AgentResult, AgentStep
 from autopilot.llm.base import BaseChatModel
 from autopilot.llm.message import (
@@ -23,10 +29,12 @@ from autopilot.llm.message import (
     ToolMessage,
     UserMessage,
 )
-from autopilot.llm.tools import ToolLike
+from autopilot.llm.tools import ToolLike, get_tool_spec
 from autopilot.llm.types import StreamEvent
 from autopilot.logger import get_logger
 from autopilot.middleware.base import BaseMiddleware, MiddlewareContext
+from autopilot.middleware.tracing import trace_tool
+from autopilot.tools.builtin import register_builtins
 from autopilot.tools.registry import ToolRegistry
 
 logger = get_logger(__name__)
@@ -71,6 +79,7 @@ class Agent:
         tool_timeout: float | None = None,
         tool_retries: int = 2,  # retries after the first attempt (3 attempts total)
         tool_retry_backoff: float = 1.0,
+        builtin_tools: bool = True,
     ) -> None:
         if max_iterations < 1 or (max_tool_calls is not None and max_tool_calls < 1):
             raise ValueError("max_iterations and max_tool_calls must be at least 1")
@@ -82,8 +91,29 @@ class Agent:
             raise ValueError("tool_retries must be non-negative")
 
         self.model = model
-        self.tools = tools
         self.registry = registry if registry is not None else ToolRegistry()
+        if builtin_tools:
+            # calculator and (with TAVILY_API_KEY) web_search, unless the caller
+            # already offers a tool with the same name.
+            offered = {get_tool_spec(t)["name"] for t in tools or []}
+            extra = [
+                get_tool_spec(self.registry.get(name))
+                for name in register_builtins(self.registry)
+                if name not in offered
+            ]
+            tools = [*(tools or []), *extra]
+        self.tools = tools
+
+        # Deferred loading: tools flagged defer_loading are sent only after
+        # search_tools finds them (see autopilot/agent/tool_search.py).
+        specs = [get_tool_spec(t) for t in tools or []]
+        names = {spec["name"] for spec in specs}
+        self._deferred: dict[str, dict[str, Any]] = (
+            {spec["name"]: spec for spec in specs if spec.get("defer_loading")}
+            if SEARCH_TOOL_NAME not in names  # a user tool of that name wins
+            else {}
+        )
+        self._search_spec = search_tools_spec(self._deferred) if self._deferred else None
         self.system_prompt = system_prompt
         self.max_iterations = max_iterations
         self.on_tool_error = on_tool_error
@@ -153,6 +183,9 @@ class Agent:
     async def _approve(self, name: str, args: dict[str, Any]) -> bool:
         if self.approval_callback is None:
             return True
+        meta = getattr(self.registry.get(name), "_tool_meta", {})
+        if meta.get("requires_permission") is False:
+            return True
         decision = self.approval_callback(name, args)
         if inspect.isawaitable(decision):
             decision = await decision
@@ -176,34 +209,76 @@ class Agent:
                 )
                 await asyncio.sleep(delay)
 
-    async def _call_tool(self, call: Any) -> tuple[ToolMessage, Exception | None]:
+    def _request_tools(self, loaded: set[str]) -> list[ToolLike] | None:
+        """Tools to send this step: everything not deferred, the deferred tools
+        found so far, and search_tools while any remain hidden."""
+        if not self._deferred:
+            return self.tools
+        visible: list[ToolLike] = [
+            t
+            for t in self.tools or []
+            if get_tool_spec(t)["name"] not in self._deferred
+            or get_tool_spec(t)["name"] in loaded
+        ]
+        if self._search_spec is not None and not set(self._deferred) <= loaded:
+            visible.append(self._search_spec)
+        return visible
+
+    def _search(self, call: Any, loaded: set[str]) -> str:
+        try:
+            raw = json.loads(call.arguments or "{}")
+            query = str(raw["query"])
+            max_results = int(raw.get("max_results") or 8)
+        except (ValueError, KeyError, TypeError) as error:
+            return f"Invalid call to '{SEARCH_TOOL_NAME}': {error}"
+        found = find_tools(self._deferred, query, max_results)
+        loaded.update(found)
+        logger.info("search_tools(%r) loaded %d tool(s)", query, len(found))
+        return describe_found(self._deferred, found)
+
+    async def _call_tool(
+        self, call: Any, loaded: set[str] | None = None
+    ) -> tuple[ToolMessage, Exception | None]:
         """Run one tool call. Always returns a ToolMessage (so the transcript
         stays valid) plus the exception if execution itself failed."""
+        loaded = loaded if loaded is not None else set()
 
         def reply(text: str) -> ToolMessage:
             return ToolMessage(content=text, tool_call_id=call.id)
+
+        if self._deferred and call.name == SEARCH_TOOL_NAME:
+            return reply(self._search(call, loaded)), None
 
         # Bad tool name / arguments are the model's mistake: always tell it, never abort.
         try:
             args = self.registry.validate_arguments(call.name, call.arguments)
         except Exception as error:
             return reply(f"Invalid call to '{call.name}': {error}"), None
+        if call.name in self._deferred:
+            loaded.add(call.name)  # called by name (e.g. seen earlier): keep it available
 
         try:
             if not await self._approve(call.name, args):
                 logger.warning("tool call '%s' rejected by reviewer", call.name)
                 return reply(f"Tool call '{call.name}' was rejected by the reviewer."), None
-            return reply(_to_text(await self._execute(call.name, args))), None
+            async with trace_tool(call.name, args) as observation:
+                text = _to_text(await self._execute(call.name, args))
+                if observation is not None:
+                    observation.update(output=text)
+            return reply(text), None
         except Exception as error:
             logger.exception("tool call '%s' failed", call.name)
             # str() is empty for e.g. TimeoutError, so fall back to the type name.
             reason = str(error) or type(error).__name__
             return reply(f"Error executing tool '{call.name}': {reason}"), error
 
-    async def _run_tools(self, calls: list[Any]) -> list[tuple[ToolMessage, Exception | None]]:
+    async def _run_tools(
+        self, calls: list[Any], loaded: set[str] | None = None
+    ) -> list[tuple[ToolMessage, Exception | None]]:
+        loaded = loaded if loaded is not None else set()
         if self.concurrent_tool_calls and len(calls) > 1:
-            return list(await asyncio.gather(*(self._call_tool(c) for c in calls)))
-        return [await self._call_tool(c) for c in calls]
+            return list(await asyncio.gather(*(self._call_tool(c, loaded) for c in calls)))
+        return [await self._call_tool(c, loaded) for c in calls]
 
     # --------------------------------------------------------------- public API
 
@@ -223,6 +298,7 @@ class Agent:
         steps: list[AgentStep] = []
         started_at = time.monotonic()
         tool_calls_made = 0
+        loaded: set[str] = set()  # deferred tools found by search_tools this run
 
         try:
             async with self._span("astream", messages, {"task_id": task_id, "state": state}) as run_ctx:
@@ -236,7 +312,8 @@ class Agent:
                         "step", messages, {"task_id": task_id, "iteration": iteration}
                     ) as step_ctx:
                         reply: AssistantMessage | None = None
-                        async for event in self.model.astream(messages, tools=self.tools):
+                        request_tools = self._request_tools(loaded)
+                        async for event in self.model.astream(messages, tools=request_tools):
                             yield event
                             if event.type == "completed":
                                 reply = event.data
@@ -269,7 +346,7 @@ class Agent:
                             raise error
 
                         messages.append(reply)
-                        outcomes = await self._run_tools(reply.tool_calls)
+                        outcomes = await self._run_tools(reply.tool_calls, loaded)
                         tool_messages = [message for message, _ in outcomes]
                         messages.extend(tool_messages)
                         step_ctx.result = tool_messages
@@ -354,14 +431,9 @@ class Agent:
         )
 
 if __name__ == "__main__":
-    from autopilot.tools import tool
+    from autopilot.agent.timeline import LiveTimeline
     from autopilot.llm.openai.chat import ChatOpenAI
-    from rich.console import Console, Group
-    from rich.live import Live
-    from rich.markdown import Markdown
-    from rich.spinner import Spinner
-    from rich.table import Table
-    from rich.text import Text
+    from autopilot.tools import tool
 
     @tool
     def add(a: float, b: float) -> float:
@@ -370,91 +442,10 @@ if __name__ == "__main__":
 
     async def stream_run(agent: Agent, prompt: str, history=None):
         """Live activity timeline: thinking lines, tool calls under them, then the answer."""
-        console = Console()
-        rows: list[dict] = []       # timeline entries, in order
-        pending: list[dict] = []    # tool rows still waiting for a result
-        answer = ""
-        final = None
-        started = time.monotonic()
-        seconds = None              # set once the work is over
-        working = Spinner("dots", style="cyan")
-
-        def line(mark, body: Text, indent: int):
-            grid = Table.grid(padding=(0, 1))
-            grid.add_column(width=indent + 1, justify="right")
-            grid.add_column(overflow="fold")
-            grid.add_row(mark, body)
-            return grid
-
-        def short(value, limit=80) -> str:
-            text = " ".join(str(value).split())
-            return text if len(text) <= limit else text[: limit - 1] + "…"
-
-        def render():
-            parts = []
-            if seconds is None:
-                elapsed = int(time.monotonic() - started)
-                parts.append(line(working, Text(f"Thinking… {elapsed}s", style="bold"), 0))
-            else:
-                parts.append(Text(f"▾ Thought for {seconds}s", style="bold dim"))
-            for row in rows:
-                if row["kind"] == "thought":
-                    parts.append(line("•", Text(row["text"], style="dim"), 2))
-                    continue
-                body = Text(row["name"], style="bold")
-                body.append(f"  {short(row['args'])}", style="dim")
-                if row["result"] is not None:
-                    body.append(f"\n→ {short(row['result'])}", style="dim" if row["ok"] else "red")
-                    mark = Text("✓" if row["ok"] else "✗", style="green" if row["ok"] else "red")
-                else:
-                    mark = row["spinner"]
-                parts.append(line(mark, body, 6))
-            if answer:
-                parts.append(Text(""))
-                parts.append(Markdown(answer))
-            return Group(*parts)
-
-        def stop_clock() -> None:
-            nonlocal seconds
-            if seconds is None:
-                seconds = max(1, round(time.monotonic() - started))
-
-        try:
-            with Live(console=console, get_renderable=render, refresh_per_second=12, transient=True):
-                async for event in agent.astream(prompt, history=history):
-                    if event.type == "reasoning_step":
-                        seconds = None
-                        rows.append({"kind": "thought", "text": event.content})
-                    elif event.type == "text":
-                        stop_clock()
-                        answer += event.content
-                    elif event.type == "tool_call_done":
-                        seconds = None
-                        if answer.strip():  # text before a tool call is narration, not the answer
-                            rows.append({"kind": "thought", "text": answer.strip()})
-                        answer = ""
-                        row = {"kind": "tool", "name": event.tool_name, "args": event.arguments,
-                               "result": None, "ok": True, "spinner": Spinner("dots", style="cyan")}
-                        rows.append(row)
-                        pending.append(row)
-                    elif event.type == "tool_result" and pending:
-                        row = pending.pop(0)  # results arrive in call order
-                        result = event.data.content
-                        row["result"] = result
-                        row["ok"] = not (
-                            result.startswith(("Error executing tool", "Invalid call to"))
-                            or result.endswith("was rejected by the reviewer.")
-                        )
-                    elif event.type == "agent_completed":
-                        stop_clock()
-                        final = event.data
-        finally:
-            # Print the finished timeline once, in full (also after an error).
-            stop_clock()
-            for row in pending:
-                row["result"], row["ok"] = "no result", False
-            console.print(render())
-        return final
+        with LiveTimeline() as timeline:
+            async for event in agent.astream(prompt, history=history):
+                timeline.feed(event)
+        return timeline.final
 
     async def main() -> None:
         registry = ToolRegistry()

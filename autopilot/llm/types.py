@@ -15,6 +15,10 @@ StreamEventType = Literal[
     "tool_call_delta",
     "tool_call_done",
     "completed",
+    # Emitted by Agent / Chatbot around the model's own events.
+    "tool_result",
+    "agent_completed",
+    "agent_error",
 ]
 
 

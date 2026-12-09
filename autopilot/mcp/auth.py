@@ -29,6 +29,11 @@ DEFAULT_TOKEN_DIR = Path(
     os.getenv("AUTOPILOT_MCP_TOKEN_DIR", Path.home() / ".autopilot" / "mcp-auth")
 )
 
+# Address the sign-in callback listener binds to. The browser is always sent to
+# 127.0.0.1; inside a container, bind 0.0.0.0 and publish the callback port to
+# the host's 127.0.0.1 so the redirect reaches the listener.
+CALLBACK_BIND_HOST = os.getenv("AUTOPILOT_MCP_CALLBACK_HOST", "127.0.0.1")
+
 
 class FileTokenStorage(TokenStorage):
     """Persist OAuth tokens and the dynamically registered client per server.
@@ -74,7 +79,7 @@ class FileTokenStorage(TokenStorage):
 
 
 class _LoopbackCallback:
-    """One-shot HTTP listener on 127.0.0.1 that captures ?code=&state=."""
+    """One-shot HTTP listener (127.0.0.1 by default) that captures ?code=&state=."""
 
     def __init__(self, port: int) -> None:
         self.port = port
@@ -89,7 +94,7 @@ class _LoopbackCallback:
         if self._server is not None:
             return
         self._result = asyncio.get_running_loop().create_future()
-        self._server = await asyncio.start_server(self._handle, "127.0.0.1", self.port)
+        self._server = await asyncio.start_server(self._handle, CALLBACK_BIND_HOST, self.port)
 
     async def _handle(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         try:

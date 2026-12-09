@@ -93,7 +93,7 @@ switching, search by conversation title, dark/light themes and edit/regenerate b
 The transcript is virtualized and tested with 520 messages. While a response is active,
 the working indicator rotates through 200 verbs every 2.4 seconds and pauses on approvals.
 
-Not implemented yet: context compaction, uploads, RAG, artifacts, MCP, skills and subagents. Existing SDK agent functionality is retained,
+Not implemented yet: context compaction, uploads, RAG, artifacts, skills and subagents. Existing SDK agent functionality is retained,
 but is not a substitute for the planned permission-controlled runtime.
 
 ## Tools and approvals
@@ -154,3 +154,63 @@ with TypeScript checking and a production build. The <50 ms overhead target has 
 yet been benchmarked.
 The retained OpenAI SDK modules are outside the new strict typing gate until migrated.
 See [ARCHITECTURE.md](ARCHITECTURE.md) for the runtime contracts and roadmap.
+
+## Chatbot
+
+`autopilot.chatbot` is a multi-user chatbot built on `Agent`. Every turn has:
+
+- **MCP tools** from `mcp.json` (connected at startup; set `AUTOPILOT_MCP_CONFIG=` to disable),
+- **built-in tools**: `calculator`, and `web_search` when `TAVILY_API_KEY` is set,
+- **conversation memory**: the session's recent messages (whole turns, size-capped).
+
+Tool calls from one model response run in parallel (approval prompts are still asked one
+at a time). MCP servers with more than 20 tools are loaded on demand: their tools are not
+sent to the model until it finds them with `search_tools`, which keeps large servers such
+as Xebo (~260 tools) out of every request. Set `"defer_loading": true` or `false` on a
+server in `mcp.json` to force either behaviour; any `@tool(defer_loading=True)` works the same way.
+
+```bash
+python -m autopilot.chatbot                  # terminal chat (/new /sessions /quit)
+AUTOPILOT_DEV_AUTH=1 python -m autopilot.chatbot serve   # HTTP API on 127.0.0.1:8000
+```
+
+HTTP API: `POST /v1/sessions`, `GET /v1/sessions`, `GET /v1/sessions/{id}/messages`,
+`DELETE /v1/sessions/{id}`, `POST /v1/sessions/{id}/chat` (Server-Sent Events:
+`thinking`, `text`, `tool_call`, `tool_result`, `done` / `error`), `GET /healthz`.
+
+### Storage: PostgreSQL
+
+Without `AUTOPILOT_DATABASE_URL`, memory lives in-process and is lost on restart. For
+production, point it at PostgreSQL:
+
+```bash
+docker compose up -d     # local Postgres (development only)
+export AUTOPILOT_DATABASE_URL=postgresql://autopilot:autopilot@localhost:5432/autopilot
+```
+
+Tables are created on startup (`chat_sessions`, `chat_messages`), guarded by
+an advisory lock so several instances can start together. Run the contract tests
+against a scratch database with `AUTOPILOT_TEST_DATABASE_URL=... pytest tests/test_memory_backends.py`
+(it drops those tables first).
+
+Production checklist:
+
+- Use managed Postgres (Azure Database for PostgreSQL, RDS, Cloud SQL) with
+  TLS (`?sslmode=verify-full`), encryption at rest, backups and point-in-time recovery.
+- Run the app as an ordinary role, not a superuser: row-level security (each
+  transaction sets `app.user_id`) is what isolates users inside the database, and
+  superusers bypass it. Ideally a separate owner role runs migrations.
+- Authenticate with JWTs: `AUTOPILOT_JWT_SECRET` (plus optional `AUTOPILOT_JWT_AUDIENCE`,
+  `AUTOPILOT_JWT_ISSUER`); the `sub` claim is the user id. Never enable
+  `AUTOPILOT_DEV_AUTH` in production.
+- MCP tools that change data are refused over HTTP unless `AUTOPILOT_ALLOW_WRITE_TOOLS=1`.
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `AUTOPILOT_MODEL` | `gpt-5` | Chat model |
+| `AUTOPILOT_DATABASE_URL` | unset (in-process) | Postgres DSN |
+| `AUTOPILOT_MCP_CONFIG` | `mcp.json` | MCP servers file; empty disables |
+| `AUTOPILOT_HISTORY_MESSAGES` / `AUTOPILOT_HISTORY_CHARS` | `40` / `60000` | Conversation window |
+| `AUTOPILOT_ALLOW_WRITE_TOOLS` | off | Allow non read-only MCP tools over HTTP |
+| `AUTOPILOT_CORS_ORIGINS` | none | Comma-separated allowed origins |
+

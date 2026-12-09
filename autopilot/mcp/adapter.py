@@ -84,7 +84,14 @@ def result_to_text(result: types.CallToolResult) -> str:
 CallFn = Callable[[str, dict[str, Any]], Awaitable[types.CallToolResult]]
 
 
-def make_tool(server: str, prefix: str, mcp_tool: types.Tool, call: CallFn) -> Callable[..., Any]:
+def make_tool(
+    server: str,
+    prefix: str,
+    mcp_tool: types.Tool,
+    call: CallFn,
+    *,
+    defer_loading: bool = False,
+) -> Callable[..., Any]:
     """Build an async callable carrying the metadata ToolRegistry expects."""
     name = tool_name(prefix, mcp_tool.name)
     schema = normalize_schema(mcp_tool.input_schema)
@@ -115,7 +122,7 @@ def make_tool(server: str, prefix: str, mcp_tool: types.Tool, call: CallFn) -> C
             "name": name,
             "description": description,
             "parameters": schema,
-            "defer_loading": False,
+            "defer_loading": defer_loading,
             # MCP schemas usually have optional fields, which strict mode rejects.
             "strict": False,
             "is_read_only": read_only,

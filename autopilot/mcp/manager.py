@@ -25,6 +25,13 @@ from autopilot.tools.registry import ToolRegistry
 
 logger = get_logger(__name__)
 
+
+def _describe(error: BaseException) -> str:
+    """The real errors inside an ExceptionGroup, not 'unhandled errors in a TaskGroup'."""
+    if isinstance(error, BaseExceptionGroup):
+        return "; ".join(_describe(e) for e in error.exceptions)
+    return f"{type(error).__name__}: {error}"
+
 CLIENT_INFO = Implementation(name="autopilot", version="0.1.0")
 
 
@@ -36,6 +43,8 @@ class MCPServerStatus:
     error: str | None = None
     server_name: str | None = None
     instructions: str | None = None
+    deferred: bool = False
+    """Tools are hidden until the agent's search_tools loads them."""
 
 
 class MCPConnection:
@@ -175,8 +184,10 @@ class MCPManager:
             await connection.connect(server_stack)
         except Exception as error:
             await server_stack.aclose()
-            status.error = f"{type(error).__name__}: {error}"
-            logger.error("MCP server '%s' failed to connect: %s", server.name, status.error)
+            status.error = _describe(error)
+            logger.error(
+                "MCP server '%s' failed to connect: %s", server.name, status.error, exc_info=error
+            )
             if self.raise_on_error:
                 raise
             return
@@ -189,10 +200,16 @@ class MCPManager:
         status.connected = True
         self.connections[server.name] = connection
 
-        for mcp_tool in connection.tools:
-            if not server.wants_tool(mcp_tool.name):
-                continue
-            func = make_tool(server.name, server.prefix, mcp_tool, connection.call_tool)
+        wanted = [t for t in connection.tools if server.wants_tool(t.name)]
+        status.deferred = server.defers(len(wanted))
+        for mcp_tool in wanted:
+            func = make_tool(
+                server.name,
+                server.prefix,
+                mcp_tool,
+                connection.call_tool,
+                defer_loading=status.deferred,
+            )
             name = func._tool_meta["name"]  # type: ignore[attr-defined]
             if self.registry.has(name):
                 logger.warning("MCP tool '%s' skipped: name already registered", name)
@@ -201,7 +218,10 @@ class MCPManager:
             self._registered.append(name)
             status.tools.append(name)
         logger.info(
-            "MCP server '%s' connected: %d tool(s)", server.name, len(status.tools)
+            "MCP server '%s' connected: %d tool(s)%s",
+            server.name,
+            len(status.tools),
+            " (deferred: loaded on demand via search_tools)" if status.deferred else "",
         )
 
     async def __aexit__(self, *exc: Any) -> None:

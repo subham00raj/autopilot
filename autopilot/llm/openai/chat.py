@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from autopilot import config as settings
 from collections.abc import AsyncIterator, Iterator
+from datetime import UTC, datetime
 from functools import cached_property
 from typing import Any, TypeVar
 
@@ -26,9 +27,78 @@ from autopilot.llm.message import (
 from autopilot.llm.openai.serializer import OpenAIMessageSerializer
 from autopilot.llm.tools import ToolLike, resolve_tools
 from autopilot.llm.types import StreamEvent, ThinkingTracker
-from autopilot.middleware.base import BaseMiddleware
+from autopilot.middleware.base import BaseMiddleware, MiddlewareContext
 
 T = TypeVar("T", bound=Any)
+
+# Stream events that carry model output: the first one marks time to first token.
+_OUTPUT_DELTA_EVENTS = frozenset(
+    {
+        "response.output_text.delta",
+        "response.reasoning_summary_text.delta",
+        "response.refusal.delta",
+        "response.function_call_arguments.delta",
+    }
+)
+
+
+def _usage_details(usage: Any) -> dict[str, int]:
+    """Flatten OpenAI Responses usage into disjoint token counts.
+
+    The keys are the usage types cost trackers price separately (Langfuse's
+    OpenAI price definitions use exactly these). They must not overlap: cost is
+    the sum of count x price over all keys, so `input` excludes cached and
+    cache-write tokens and `output` excludes reasoning tokens.
+    """
+    in_details = getattr(usage, "input_tokens_details", None)
+    out_details = getattr(usage, "output_tokens_details", None)
+    cached = getattr(in_details, "cached_tokens", 0) or 0
+    cache_write = getattr(in_details, "cache_write_tokens", 0) or 0
+    reasoning = getattr(out_details, "reasoning_tokens", 0) or 0
+    input_tokens = usage.input_tokens or 0
+    output_tokens = usage.output_tokens or 0
+
+    details = {
+        "input": max(input_tokens - cached - cache_write, 0),
+        "output": max(output_tokens - reasoning, 0),
+        "total": usage.total_tokens or input_tokens + output_tokens,
+    }
+    if cached:
+        details["input_cached_tokens"] = cached
+    if cache_write:
+        details["input_cache_write_tokens"] = cache_write
+    if reasoning:
+        details["output_reasoning_tokens"] = reasoning
+    return details
+
+
+def _record_response(ctx: MiddlewareContext, response: Any) -> None:
+    """Copy token usage, the served model version and service tier onto the context."""
+    ctx.response_model = getattr(response, "model", None)
+    usage = getattr(response, "usage", None)
+    if usage is not None:
+        ctx.usage = _usage_details(usage)
+    # The tier that actually served the call (the request may say "auto").
+    # Priority and flex calls are priced differently, keyed on this parameter.
+    service_tier = getattr(response, "service_tier", None)
+    if isinstance(service_tier, str):
+        ctx.model_parameters = {**(ctx.model_parameters or {}), "service_tier": service_tier}
+
+
+def _record_request(ctx: MiddlewareContext, params: dict[str, Any]) -> None:
+    """Copy the request's model parameters and offered tool names onto the context."""
+    ctx.model_parameters = {
+        key: value
+        for key, value in params.items()
+        if key not in ("model", "tools", "text_format", "input")
+    }
+    tools = params.get("tools") or []
+    ctx.tool_names = [t.get("name", "") for t in tools if isinstance(t, dict)] or None
+
+
+def _mark_first_output(ctx: MiddlewareContext, event_type: str) -> None:
+    if ctx.completion_start_time is None and event_type in _OUTPUT_DELTA_EVENTS:
+        ctx.completion_start_time = datetime.now(UTC)
 
 
 class ChatOpenAI(BaseChatModel):
@@ -178,6 +248,7 @@ class ChatOpenAI(BaseChatModel):
             async with self._error_boundary():
                 params = self._get_model_params(**kwargs)
                 self._apply_tools(params, tools)
+                _record_request(ctx, params)
                 serialized_messages = self.serialize(messages)
 
                 if output_format is None:
@@ -185,6 +256,7 @@ class ChatOpenAI(BaseChatModel):
                         input=serialized_messages,
                         **params,
                     )
+                    _record_response(ctx, response)
                     result = self._parse_output_message(response)
                     ctx.result = result
                     return result
@@ -194,6 +266,7 @@ class ChatOpenAI(BaseChatModel):
                     text_format=output_format,
                     **params,
                 )
+                _record_response(ctx, response)
                 result = response.output_parsed
                 ctx.result = result
                 return result
@@ -211,6 +284,7 @@ class ChatOpenAI(BaseChatModel):
                 if output_format is not None:
                     params["text_format"] = output_format
                 self._apply_tools(params, tools)
+                _record_request(ctx, params)
                 serialized_messages = self.serialize(messages)
 
                 async with self.aclient.responses.stream(
@@ -219,6 +293,7 @@ class ChatOpenAI(BaseChatModel):
                 ) as stream:
                     thinking = ThinkingTracker()
                     async for event in stream:
+                        _mark_first_output(ctx, event.type)
                         step = thinking.feed(event)
                         if step is not None:
                             yield step
@@ -258,6 +333,7 @@ class ChatOpenAI(BaseChatModel):
                             )
 
                     final_response = await stream.get_final_response()
+                    _record_response(ctx, final_response)
 
                     if output_format is not None:
                         parsed = getattr(final_response, "output_parsed", None)
@@ -280,6 +356,7 @@ class ChatOpenAI(BaseChatModel):
             with self._error_boundary_sync():
                 params = self._get_model_params(**kwargs)
                 self._apply_tools(params, tools)
+                _record_request(ctx, params)
                 serialized_messages = self.serialize(messages)
 
                 if output_format is None:
@@ -287,6 +364,7 @@ class ChatOpenAI(BaseChatModel):
                         input=serialized_messages,
                         **params,
                     )
+                    _record_response(ctx, response)
                     result = self._parse_output_message(response)
                     ctx.result = result
                     return result
@@ -296,6 +374,7 @@ class ChatOpenAI(BaseChatModel):
                     text_format=output_format,
                     **params,
                 )
+                _record_response(ctx, response)
                 result = response.output_parsed
                 ctx.result = result
                 return result
@@ -313,6 +392,7 @@ class ChatOpenAI(BaseChatModel):
                 if output_format is not None:
                     params["text_format"] = output_format
                 self._apply_tools(params, tools)
+                _record_request(ctx, params)
                 serialized_messages = self.serialize(messages)
 
                 with self.client.responses.stream(
@@ -321,6 +401,7 @@ class ChatOpenAI(BaseChatModel):
                 ) as stream:
                     thinking = ThinkingTracker()
                     for event in stream:
+                        _mark_first_output(ctx, event.type)
                         step = thinking.feed(event)
                         if step is not None:
                             yield step
@@ -360,6 +441,7 @@ class ChatOpenAI(BaseChatModel):
                             )
 
                     final_response = stream.get_final_response()
+                    _record_response(ctx, final_response)
 
                     if output_format is not None:
                         parsed = getattr(final_response, "output_parsed", None)

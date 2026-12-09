@@ -1,0 +1,74 @@
+# Autopilot for local development: Postgres, the chatbot API and the web UI.
+#   docker compose up -d --build     then open http://localhost:8080
+#
+# Postgres alone (to run the API with uv on the host):
+#   docker compose up -d postgres
+#   export AUTOPILOT_DATABASE_URL=postgresql://autopilot:autopilot@localhost:5432/autopilot
+#
+# Development only: the API trusts the X-User-Id header (AUTOPILOT_DEV_AUTH),
+# so every port is bound to localhost. Production needs JWT auth and a managed
+# Postgres with TLS.
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: autopilot
+      POSTGRES_PASSWORD: autopilot
+      POSTGRES_DB: autopilot
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U autopilot"]
+      interval: 2s
+      retries: 15
+
+  # The FastAPI chatbot API. Not published: the web UI proxies to it.
+  api:
+    build: .
+    # Your user id, so the container can read and refresh the MCP sign-in
+    # tokens in ~/.autopilot/mcp-auth (they are readable by you only).
+    user: "${UID:-1000}:${GID:-1000}"
+    env_file: .env # OPENAI_API_KEY and friends
+    environment:
+      AUTOPILOT_DATABASE_URL: postgresql://autopilot:autopilot@postgres:5432/autopilot
+      AUTOPILOT_DEV_AUTH: "1"
+      AUTOPILOT_MCP_CONFIG: /app/mcp.json
+      AUTOPILOT_MCP_TOKEN_DIR: /data/mcp-auth
+      # MCP sign-in: the browser returns to 127.0.0.1:33418 on the host, which
+      # the port below forwards to the listener in this container.
+      AUTOPILOT_MCP_CALLBACK_HOST: 0.0.0.0
+    ports:
+      - "127.0.0.1:33418:33418"
+    volumes:
+      - ./mcp.json:/app/mcp.json:ro
+      # MCP sign-in tokens, shared with the chatbot run on the host. When a
+      # sign-in is needed, open the URL from `docker compose logs api`.
+      # MCP_AUTH_DIR comes from .env, not $HOME, because sudo changes $HOME
+      # to /root.
+      - ${MCP_AUTH_DIR:?set MCP_AUTH_DIR in .env to your ~/.autopilot/mcp-auth folder}:/data/mcp-auth
+      - ./logs:/app/logs
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz')"]
+      interval: 5s
+      timeout: 3s
+      start_period: 300s # MCP servers may take a while to connect
+      retries: 10
+    restart: unless-stopped
+
+  # The React UI, served by nginx, which also forwards /v1 to the API.
+  client:
+    build: ./client
+    ports:
+      - "127.0.0.1:8080:80"
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  pgdata:
