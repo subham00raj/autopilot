@@ -163,14 +163,12 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for the runtime contracts and roadmap.
 - **built-in tools**: `calculator`, and `web_search` when `TAVILY_API_KEY` is set,
 - **conversation memory**: the session's recent messages (whole turns, size-capped).
 
-Tool calls from one model response run in parallel (approval prompts are still asked one
-at a time). MCP servers with more than 20 tools are loaded on demand: their tools are not
+Tool calls from one model response run in parallel. MCP servers with more than 20 tools are loaded on demand: their tools are not
 sent to the model until it finds them with `search_tools`, which keeps large servers such
 as Xebo (~260 tools) out of every request. Set `"defer_loading": true` or `false` on a
 server in `mcp.json` to force either behaviour; any `@tool(defer_loading=True)` works the same way.
 
 ```bash
-python -m autopilot.chatbot                  # terminal chat (/new /sessions /quit)
 AUTOPILOT_DEV_AUTH=1 python -m autopilot.chatbot serve   # HTTP API on 127.0.0.1:8000
 ```
 
