@@ -10,7 +10,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from autopilot.agent.agent import Agent, ToolApprovalCallback
+from autopilot.agent.agent import Agent, LoadedTools, ToolApprovalCallback
 from autopilot.chatbot.settings import ChatbotSettings
 from autopilot.llm.base import BaseChatModel
 from autopilot.llm.message import ChatMessage, UserMessage
@@ -34,26 +34,13 @@ for the user's data in those services.
 - If a tool fails or times out, tell the user which tool and why, and what they can \
 do next (try again later, narrow the request). Do not pretend it succeeded.
 - Be concise. Use Markdown when it helps readability.
+"""
 
-## Interactive components
-The chat renders a ```html code block as a live component. When data is clearer \
-shown than read (a trend, a comparison, a breakdown, a KPI summary, more than ~8 \
-rows), add one small component after a short text summary of the key findings. \
-Do not use one for prose, lists or simple answers.
-- Write an HTML fragment (no <html>, <head> or <body>): markup, a <style> block, \
-and a <script> if needed. Keep it under ~150 lines.
-- Embed the data as a JS constant; never fetch it. Aggregate first; at most ~100 \
-data points.
-- For charts, load Chart.js 4 from https://cdn.jsdelivr.net/npm/chart.js, or draw \
-plain SVG. No other external resources.
-- Style with these CSS variables: --ink, --ink-2, --muted (text); --bg, --panel, \
---fill (surfaces); --line (borders); --accent, --ok, --bad, --warn (data colours); \
---radius, --radius-sm; --sans, --mono. The base font, spacing and table styles are \
-already set. Light theme only.
-- Fit any width from 320px up (use percentages, flex or grid; no fixed widths).
-- Interactivity is welcome: tooltips, sorting, filters, tabs, toggles. No forms, \
-links or navigation.
-- Always label units and axes, and use real values from tool results only."""
+# How to draw OpenUI components in a reply. Generated from the client's component
+# library (client/src/openui/library.ts) by `npm run openui:prompt`; don't edit by hand.
+OPENUI_PROMPT = (Path(__file__).with_name("openui_prompt.md")).read_text(encoding="utf-8")
+
+DEFAULT_SYSTEM_PROMPT = f"{DEFAULT_SYSTEM_PROMPT}\n\n{OPENUI_PROMPT}"
 
 TITLE_CHARS = 60
 
@@ -107,6 +94,8 @@ class Chatbot:
         self.backend = backend
         self.mcp_servers = mcp_servers or []
         self.system_prompt = system_prompt or DEFAULT_SYSTEM_PROMPT
+        # Per chat: deferred tools found by search_tools (kept in memory).
+        self._loaded_tools: dict[str, LoadedTools] = {}
         self.history_messages = history_messages
         self.history_chars = history_chars
         self.approval_callback = approval_callback
@@ -189,6 +178,18 @@ class Chatbot:
         self.mcp = None
 
     # ------------------------------------------------------------ chat
+    def _cache_kwargs(self, session_id: str) -> dict[str, Any]:
+        """OpenAI routes requests with the same ``prompt_cache_key`` to the same
+        cache, so every call of a chat can reuse its cached prefix. Other
+        providers don't take the parameter."""
+        if getattr(self.model, "provider", None) != "openai":
+            return {}
+        return {"prompt_cache_key": f"autopilot-{session_id}"}
+
+    def forget_session(self, session_id: str) -> None:
+        """Drop per-chat state for a deleted session."""
+        self._loaded_tools.pop(session_id, None)
+
     def _instructions(self) -> str:
         parts = [
             self.system_prompt,
@@ -239,7 +240,16 @@ class Chatbot:
             metadata={"model": self.model.name},
             tags=["chatbot"],
         ) as trace:
-            async for event in agent.astream(text, history=history, task_id=session_id):
+            # Tools found with search_tools stay loaded for the whole chat, so
+            # the next turn sends the same tool list and hits the prompt cache.
+            loaded = self._loaded_tools.setdefault(session_id, {})
+            async for event in agent.astream(
+                text,
+                history=history,
+                task_id=session_id,
+                loaded_tools=loaded,
+                model_kwargs=self._cache_kwargs(session_id),
+            ):
                 if event.type == "agent_completed":
                     result = event.data
                     trace.set_output(

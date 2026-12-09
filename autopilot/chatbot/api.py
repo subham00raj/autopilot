@@ -248,6 +248,7 @@ def create_app(
         if not await bot.backend.delete_session(user, session_id):
             raise not_found()
         always_allowed.pop(session_id, None)
+        bot.forget_session(session_id)
 
     def sse_response(run: Run, after: int) -> StreamingResponse:
         # Leaving this response (client gone) stops only the reading, not the run.

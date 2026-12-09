@@ -1,6 +1,8 @@
 # Build the React app, then serve it with nginx (which also proxies the API).
 FROM node:22-alpine AS build
 WORKDIR /app
+# OpenUI's install script sends anonymous usage telemetry; opt out.
+ENV OPENUI_TELEMETRY_DISABLED=1
 COPY package.json package-lock.json* ./
 RUN if [ -f package-lock.json ]; then npm ci; else npm install; fi
 COPY . .

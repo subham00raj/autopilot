@@ -506,6 +506,7 @@ export default function App() {
                 onEdit={(index, text) => submit(text, index)}
                 onRegenerate={regenerate}
                 onDecide={decideApproval}
+                onAsk={(text) => submit(text)}
               />
             )}
           </AnimatePresence>

@@ -12,9 +12,11 @@ interface Props {
   canRegenerate: boolean;
   onRegenerate(): void;
   onDecide(approvalId: string, decision: ApprovalDecision): Promise<void>;
+  /** Sends a choice made in a component; absent when its choosers are locked. */
+  onAsk?(text: string): void;
 }
 
-export default function AssistantMessage({ turn, canRegenerate, onRegenerate, onDecide }: Props) {
+export default function AssistantMessage({ turn, canRegenerate, onRegenerate, onDecide, onAsk }: Props) {
   const waiting = turn.activity.flatMap((a) =>
     a.kind === "tool" && a.step.approval?.state === "pending" ? [a.step] : [],
   );
@@ -55,7 +57,7 @@ export default function AssistantMessage({ turn, canRegenerate, onRegenerate, on
 
         {turn.text && (
           <div className="md">
-            <MarkdownView text={turn.text} />
+            <MarkdownView text={turn.text} onAsk={onAsk} />
           </div>
         )}
 

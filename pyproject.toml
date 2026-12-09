@@ -66,7 +66,7 @@ module = ["autopilot.agent.*", "autopilot.llm.*", "autopilot.middleware.*", "aut
 follow_imports = "silent"
 
 [tool.setuptools.package-data]
-autopilot = ["ui/dist/**/*", "ui/dist/*"]
+autopilot = ["ui/dist/**/*", "ui/dist/*", "chatbot/openui_prompt.md"]
 
 [[tool.mypy.overrides]]
 module = ["jsonschema", "jsonschema.*", "asyncpg", "asyncpg.*"]

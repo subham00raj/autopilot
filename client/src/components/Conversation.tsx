@@ -12,9 +12,10 @@ interface Props {
   onEdit(userTurn: number, text: string): void;
   onRegenerate(): void;
   onDecide(approvalId: string, decision: ApprovalDecision): Promise<void>;
+  onAsk(text: string): void;
 }
 
-export default function Conversation({ turns, loading, busy, onEdit, onRegenerate, onDecide }: Props) {
+export default function Conversation({ turns, loading, busy, onEdit, onRegenerate, onDecide, onAsk }: Props) {
   const scroller = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
 
@@ -64,6 +65,7 @@ export default function Conversation({ turns, loading, busy, onEdit, onRegenerat
                   canRegenerate={i === lastAssistant && !busy && userIndex >= 0}
                   onRegenerate={onRegenerate}
                   onDecide={onDecide}
+                  onAsk={i === lastAssistant && !busy ? onAsk : undefined}
                 />
               );
             });

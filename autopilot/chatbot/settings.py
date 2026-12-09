@@ -33,7 +33,7 @@ def _list(name: str) -> list[str]:
 
 class ChatbotSettings(BaseModel):
     # Model
-    model: str = "gpt-5"
+    model: str = "gpt-5.5"
     reasoning_effort: str | None = "low"
     system_prompt: str | None = None
 

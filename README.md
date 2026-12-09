@@ -178,6 +178,28 @@ HTTP API: `POST /v1/sessions`, `GET /v1/sessions`, `GET /v1/sessions/{id}/messag
 `done` / `error`), `POST /v1/sessions/{id}/approvals/{approval_id}` (`{"decision":
 "approve" | "deny" | "always"}`), `GET /healthz`.
 
+### Interactive components (OpenUI)
+
+When data is clearer shown than read, or the user must pick from known options, the
+model adds a ```` ```openui ```` block to its reply, written in
+[OpenUI](https://github.com/thesysdev/openui)'s openui-lang, and the client draws it as
+a live component:
+
+- **data**: KPI cards, bar, line, area and pie charts, tables and tabs;
+- **choosers**: clickable options (`FollowUpBlock`), or a form of chips, option cards,
+  radio buttons, checkboxes or a dropdown. Submitting sends the choice as the user's
+  next message (the button label, then `field: values` lines). Only the latest reply's
+  choosers work, once, and not while a reply is running.
+
+The components the model may use are defined in `client/src/openui/library.ts`, which
+drives both the client renderer and the prompt in `autopilot/chatbot/openui_prompt.md`
+(about 4k tokens, sent with every request). After changing the library, regenerate
+the prompt:
+
+```bash
+cd client && npm install && npm run openui:prompt
+```
+
 ### Storage: PostgreSQL
 
 Without `AUTOPILOT_DATABASE_URL`, memory lives in-process and is lost on restart. For
@@ -210,7 +232,7 @@ Production checklist:
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `AUTOPILOT_MODEL` | `gpt-5` | Chat model |
+| `AUTOPILOT_MODEL` | `gpt-5.5` | Chat model |
 | `AUTOPILOT_DATABASE_URL` | unset (in-process) | Postgres DSN |
 | `AUTOPILOT_MCP_CONFIG` | `mcp.json` | MCP servers file; empty disables |
 | `AUTOPILOT_HISTORY_MESSAGES` / `AUTOPILOT_HISTORY_CHARS` | `40` / `60000` | Conversation window |

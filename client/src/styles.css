@@ -670,150 +670,154 @@ button {
 
 /* ---------------------------------------------------------------- markdown */
 
-.md {
-  font-family: var(--serif);
-  font-size: 16px;
-  line-height: 1.6;
-  color: var(--ink);
-  overflow-wrap: anywhere;
-}
-
-.md > :first-child {
-  margin-top: 0;
-}
-
-.md > :last-child {
-  margin-bottom: 0;
-}
-
-.is-streaming .md > :last-child::after {
-  content: "";
-  display: inline-block;
-  width: 7px;
-  height: 7px;
-  margin-left: 6px;
-  border-radius: 50%;
-  background: var(--ink);
-  vertical-align: middle;
-  animation: pulse 1s ease-in-out infinite;
-}
-
-@keyframes pulse {
-  50% {
-    opacity: 0.2;
-    transform: scale(0.7);
+/* Reply Markdown. Scoped so it doesn't restyle the OpenUI components
+   drawn inside a reply (their tables, lists and headings). */
+@scope (.md) to (.openui-block) {
+  .md {
+    font-family: var(--serif);
+    font-size: 16px;
+    line-height: 1.6;
+    color: var(--ink);
+    overflow-wrap: anywhere;
   }
-}
 
-.md h1,
-.md h2,
-.md h3,
-.md h4 {
-  margin: 1.1em 0 0.35em;
-  font-weight: 600;
-  line-height: 1.3;
-}
+  .md > :first-child {
+    margin-top: 0;
+  }
 
-.md h1 {
-  font-size: 1.45em;
-}
+  .md > :last-child {
+    margin-bottom: 0;
+  }
 
-.md h2 {
-  font-size: 1.25em;
-}
+  .is-streaming .md > :last-child::after {
+    content: "";
+    display: inline-block;
+    width: 7px;
+    height: 7px;
+    margin-left: 6px;
+    border-radius: 50%;
+    background: var(--ink);
+    vertical-align: middle;
+    animation: pulse 1s ease-in-out infinite;
+  }
 
-.md h3 {
-  font-size: 1.1em;
-}
+  @keyframes pulse {
+    50% {
+      opacity: 0.2;
+      transform: scale(0.7);
+    }
+  }
 
-.md p,
-.md ul,
-.md ol {
-  margin: 0.5em 0;
-}
+  .md h1,
+  .md h2,
+  .md h3,
+  .md h4 {
+    margin: 1.1em 0 0.35em;
+    font-weight: 600;
+    line-height: 1.3;
+  }
 
-.md ul,
-.md ol {
-  padding-left: 1.4em;
-}
+  .md h1 {
+    font-size: 1.45em;
+  }
 
-.md li + li {
-  margin-top: 0.15em;
-}
+  .md h2 {
+    font-size: 1.25em;
+  }
 
-.md li > p {
-  margin: 0.25em 0;
-}
+  .md h3 {
+    font-size: 1.1em;
+  }
 
-.md a {
-  color: inherit;
-  text-decoration-color: var(--faint);
-  text-underline-offset: 3px;
-}
+  .md p,
+  .md ul,
+  .md ol {
+    margin: 0.5em 0;
+  }
 
-.md a:hover {
-  text-decoration-color: var(--ink);
-}
+  .md ul,
+  .md ol {
+    padding-left: 1.4em;
+  }
 
-.md strong {
-  font-weight: 600;
-}
+  .md li + li {
+    margin-top: 0.15em;
+  }
 
-.md code {
-  padding: 1px 5px;
-  border-radius: 5px;
-  background: var(--fill);
-  font-family: var(--mono);
-  font-size: 0.82em;
-}
+  .md li > p {
+    margin: 0.25em 0;
+  }
 
-.md pre {
-  margin: 0.75em 0;
-  padding: 14px 16px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--panel);
-  overflow-x: auto;
-  font-size: 14.5px;
-  line-height: 1.55;
-}
+  .md a {
+    color: inherit;
+    text-decoration-color: var(--faint);
+    text-underline-offset: 3px;
+  }
 
-.md pre code {
-  padding: 0;
-  background: none;
-  font-size: 0.88em;
-}
+  .md a:hover {
+    text-decoration-color: var(--ink);
+  }
 
-.md blockquote {
-  margin: 0.75em 0;
-  padding-left: 14px;
-  border-left: 2px solid var(--line);
-  color: var(--ink-2);
-}
+  .md strong {
+    font-weight: 600;
+  }
 
-.md table {
-  width: 100%;
-  margin: 0.75em 0;
-  border-collapse: collapse;
-  font-family: var(--sans);
-  font-size: 14px;
-}
+  .md code {
+    padding: 1px 5px;
+    border-radius: 5px;
+    background: var(--fill);
+    font-family: var(--mono);
+    font-size: 0.82em;
+  }
 
-.md th,
-.md td {
-  padding: 8px 10px;
-  border-bottom: 1px solid var(--line);
-  text-align: left;
-}
+  .md pre {
+    margin: 0.75em 0;
+    padding: 14px 16px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--panel);
+    overflow-x: auto;
+    font-size: 14.5px;
+    line-height: 1.55;
+  }
 
-.md th {
-  font-weight: 600;
-}
+  .md pre code {
+    padding: 0;
+    background: none;
+    font-size: 0.88em;
+  }
 
-.md hr {
-  margin: 1.2em 0;
-  border: 0;
-  border-top: 1px solid var(--line);
+  .md blockquote {
+    margin: 0.75em 0;
+    padding-left: 14px;
+    border-left: 2px solid var(--line);
+    color: var(--ink-2);
+  }
+
+  .md table {
+    width: 100%;
+    margin: 0.75em 0;
+    border-collapse: collapse;
+    font-family: var(--sans);
+    font-size: 14px;
+  }
+
+  .md th,
+  .md td {
+    padding: 8px 10px;
+    border-bottom: 1px solid var(--line);
+    text-align: left;
+  }
+
+  .md th {
+    font-weight: 600;
+  }
+
+  .md hr {
+    margin: 1.2em 0;
+    border: 0;
+    border-top: 1px solid var(--line);
+  }
 }
 
 /* Preview / Source card for HTML, SVG and Markdown blocks in a reply. */
@@ -870,22 +874,15 @@ button {
   cursor: default;
 }
 
-.preview-frame {
-  display: block;
-  width: 100%;
-  border: 0;
-  /* Most model-written pages assume a white page. */
-  background: #fff;
-}
-
-.preview-md {
-  padding: 4px 16px;
-}
-
-.md .preview-source {
+.preview-source {
   margin: 0;
-  border: 0;
-  border-radius: 0;
+  padding: 14px 16px;
+  max-height: 480px;
+  overflow: auto;
+  font-family: var(--mono);
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--ink);
 }
 
 /* ---------------------------------------------------------------- activity */
@@ -909,6 +906,38 @@ button {
 
 .act-head:not(:disabled):hover {
   color: var(--ink);
+}
+
+/* Claude-style working glyph; fixed width so the text doesn't jiggle. */
+.act-spinner {
+  display: inline-block;
+  flex: none;
+  width: 1.1em;
+  margin-right: 2px;
+  color: var(--ink);
+  font-size: 13px;
+  font-variant-emoji: text;
+  text-align: center;
+}
+
+/* Working: "✻ Crunching…", then "✻ Comparing quarterly NPS" once a thought arrives. */
+.act-working {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.act-verb {
+  flex: none;
+  white-space: nowrap;
+}
+
+.act-status {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .act-title {
@@ -1439,3 +1468,181 @@ button {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* ---- OpenUI components in replies ----
+   Styled after Claude's inline visuals: one quiet bordered container, a clear
+   title, big numbers, warm hairlines, nothing decorative. */
+
+.openui-block {
+  margin: 1.25em 0;
+  padding: 20px 22px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--bg);
+  font-family: var(--sans);
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--ink);
+}
+
+/* The model wraps everything in a Card; the container above already is one. */
+.openui-block .openui-card {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  gap: 18px;
+}
+
+/* Title and subtitle */
+.openui-block .openui-header {
+  padding: 0;
+}
+
+.openui-block .openui-header-top {
+  font-size: 15.5px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.openui-block .openui-header-bottom {
+  margin-top: 2px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.openui-block .openui-inline-header-heading {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.openui-block .openui-inline-header-description {
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+/* KPI tiles: small muted label, big number. */
+.openui-block .openui-overview-card {
+  padding: 14px 16px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--panel);
+  box-shadow: none;
+}
+
+.openui-block .openui-overview-card__slot--top,
+.openui-block .openui-overview-card__slot--top * {
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.openui-block .openui-metric-indicator__main-value {
+  font-size: 26px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1.15;
+  font-variant-numeric: tabular-nums;
+}
+
+.openui-block .openui-metric-indicator__subtext {
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+/* Tabs: small, quiet triggers. */
+.openui-block .openui-tabs-trigger-text {
+  font-size: 13px;
+}
+
+/* Charts: lighter axes and grid. */
+.openui-block svg text {
+  font-family: var(--sans);
+  font-size: 11.5px;
+  fill: var(--muted);
+}
+
+.openui-block [class*="grid-line"] {
+  stroke: var(--line);
+}
+
+/* The decorative line OpenUI draws inside horizontal bars. */
+.openui-block svg line[stroke="rgba(255, 255, 255, 0.3)"] {
+  display: none;
+}
+
+/* Tables */
+.openui-block table {
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.openui-block th {
+  font-weight: 500;
+  color: var(--muted);
+}
+
+/* Choosers: pill chips, a dark submit button. */
+.openui-block .openui-label {
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.openui-block .openui-chip-item {
+  border-radius: 999px;
+  padding-inline: 12px;
+}
+
+.openui-block .openui-button-base {
+  border-radius: 10px;
+}
+
+/* FollowUpBlock is used as a chooser under the model's own question, so its
+   built-in "Related Queries" heading is wrong there. */
+.openui-follow-up-block__header {
+  display: none;
+}
+
+/* Pick-one options: a row per option that reads as clickable. */
+.openui-follow-up-item {
+  border-radius: 8px;
+  padding-inline: 10px !important;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+
+.openui-follow-up-item:hover {
+  background: var(--hover);
+}
+
+.openui-follow-up-item::after {
+  content: "→";
+  margin-left: 8px;
+  color: var(--muted);
+}
+
+.openui-block.is-locked .openui-follow-up-item {
+  cursor: default;
+}
+
+.openui-block.is-locked .openui-follow-up-item:hover {
+  background: none;
+}
+
+/* A chooser that can no longer be answered. */
+.openui-block.is-locked form,
+.openui-block.is-locked .openui-follow-up-block {
+  opacity: 0.55;
+}
+
+.preview-md {
+  padding: 4px 16px;
+}
+
+
+.openui-loading {
+  padding: 14px 16px;
+  font-size: 13px;
+  color: var(--muted);
+}
+

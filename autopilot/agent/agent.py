@@ -41,6 +41,9 @@ logger = get_logger(__name__)
 
 # Called before a tool that needs permission runs: (tool name, validated
 # arguments, tool call id) -> approve? May be async (e.g. waits for a person).
+LoadedTools = dict[str, None]
+"""Deferred tool names found by search_tools, as an insertion-ordered set."""
+
 ToolApprovalCallback = Callable[[str, dict[str, Any], str], bool | Awaitable[bool]]
 ToolErrorPolicy = Literal["message", "raise"]
 
@@ -241,22 +244,24 @@ class Agent:
                     ))
                 await asyncio.sleep(delay)
 
-    def _request_tools(self, loaded: set[str]) -> list[ToolLike] | None:
-        """Tools to send this step: everything not deferred, the deferred tools
-        found so far, and search_tools while any remain hidden."""
+    def _request_tools(self, loaded: LoadedTools) -> list[ToolLike] | None:
+        """Tools to send this step: everything not deferred, search_tools while
+        any remain hidden, then the deferred tools found so far.
+
+        The order keeps OpenAI's prompt cache warm: the tool list is the start
+        of the cached prefix (before the instructions), so newly found tools
+        are appended in the order they were found rather than slotted in, and
+        the list only ever grows at its end."""
         if not self._deferred:
             return self.tools
-        visible: list[ToolLike] = [
-            t
-            for t in self.tools or []
-            if get_tool_spec(t)["name"] not in self._deferred
-            or get_tool_spec(t)["name"] in loaded
-        ]
-        if self._search_spec is not None and not set(self._deferred) <= loaded:
+        by_name = {get_tool_spec(t)["name"]: t for t in self.tools or []}
+        visible: list[ToolLike] = [t for name, t in by_name.items() if name not in self._deferred]
+        if self._search_spec is not None and not self._deferred.keys() <= loaded.keys():
             visible.append(self._search_spec)
+        visible.extend(by_name[name] for name in loaded if name in self._deferred and name in by_name)
         return visible
 
-    def _search(self, call: Any, loaded: set[str]) -> str:
+    def _search(self, call: Any, loaded: LoadedTools) -> str:
         try:
             raw = json.loads(call.arguments or "{}")
             query = str(raw["query"])
@@ -264,19 +269,19 @@ class Agent:
         except (ValueError, KeyError, TypeError) as error:
             return f"Invalid call to '{SEARCH_TOOL_NAME}': {error}"
         found = find_tools(self._deferred, query, max_results)
-        loaded.update(found)
+        loaded.update(dict.fromkeys(found))
         logger.info("search_tools(%r) loaded %d tool(s)", query, len(found))
         return describe_found(self._deferred, found)
 
     async def _call_tool(
         self,
         call: Any,
-        loaded: set[str] | None = None,
+        loaded: LoadedTools | None = None,
         notify: Callable[[StreamEvent], None] | None = None,
     ) -> tuple[ToolMessage, Exception | None]:
         """Run one tool call. Always returns a ToolMessage (so the transcript
         stays valid) plus the exception if execution itself failed."""
-        loaded = loaded if loaded is not None else set()
+        loaded = loaded if loaded is not None else {}
 
         def reply(text: str) -> ToolMessage:
             return ToolMessage(content=text, tool_call_id=call.id)
@@ -290,7 +295,7 @@ class Agent:
         except Exception as error:
             return reply(f"Invalid call to '{call.name}': {error}"), None
         if call.name in self._deferred:
-            loaded.add(call.name)  # called by name (e.g. seen earlier): keep it available
+            loaded.setdefault(call.name, None)  # called by name (e.g. seen earlier): keep it available
 
         try:
             if not await self._approve(call.name, args, call.id):
@@ -310,16 +315,16 @@ class Agent:
     async def _run_tools(
         self,
         calls: list[Any],
-        loaded: set[str] | None = None,
+        loaded: LoadedTools | None = None,
         notify: Callable[[StreamEvent], None] | None = None,
     ) -> list[tuple[ToolMessage, Exception | None]]:
-        loaded = loaded if loaded is not None else set()
+        loaded = loaded if loaded is not None else {}
         if self.concurrent_tool_calls and len(calls) > 1:
             return list(await asyncio.gather(*(self._call_tool(c, loaded, notify) for c in calls)))
         return [await self._call_tool(c, loaded, notify) for c in calls]
 
     async def _run_tools_streaming(
-        self, calls: list[Any], loaded: set[str]
+        self, calls: list[Any], loaded: LoadedTools
     ) -> AsyncIterator[StreamEvent | list[tuple[ToolMessage, Exception | None]]]:
         """Run the tool calls, yielding progress events (retries) while they run,
         then the outcomes list as the last item."""
@@ -349,17 +354,26 @@ class Agent:
         history: list[ChatMessage] | None = None,
         state: Any = None,
         task_id: str | None = None,
+        loaded_tools: LoadedTools | None = None,
+        model_kwargs: dict[str, Any] | None = None,
     ) -> AsyncIterator[StreamEvent]:
         """Run the agent, yielding every model StreamEvent, a "tool_result"
         event per executed tool call, and finally "agent_completed" (data is
         the AgentResult) or "agent_error" (data is the exception, re-raised
-        afterwards)."""
+        afterwards).
+
+        ``loaded_tools`` holds the deferred tools found by search_tools; pass the
+        same dict on every turn of a conversation to keep them (and the prompt
+        cache) across turns. It is updated in place. ``model_kwargs`` are extra
+        request parameters for every model call of this run (e.g. OpenAI's
+        ``prompt_cache_key``)."""
         task_id = task_id or uuid.uuid4().hex
         messages = self._build_messages(user_input, history)
         steps: list[AgentStep] = []
         started_at = time.monotonic()
         tool_calls_made = 0
-        loaded: set[str] = set()  # deferred tools found by search_tools this run
+        # Deferred tools found by search_tools, in the order found.
+        loaded: LoadedTools = loaded_tools if loaded_tools is not None else {}
 
         try:
             async with self._span("astream", messages, {"task_id": task_id, "state": state}) as run_ctx:
@@ -374,7 +388,9 @@ class Agent:
                     ) as step_ctx:
                         reply: AssistantMessage | None = None
                         request_tools = self._request_tools(loaded)
-                        async for event in self.model.astream(messages, tools=request_tools):
+                        async for event in self.model.astream(
+                            messages, tools=request_tools, **(model_kwargs or {})
+                        ):
                             yield event
                             if event.type == "completed":
                                 reply = event.data
