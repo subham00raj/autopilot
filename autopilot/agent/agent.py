@@ -431,7 +431,6 @@ class Agent:
         )
 
 if __name__ == "__main__":
-    from autopilot.agent.timeline import LiveTimeline
     from autopilot.llm.openai.chat import ChatOpenAI
     from autopilot.tools import tool
 
@@ -441,11 +440,13 @@ if __name__ == "__main__":
         return a + b
 
     async def stream_run(agent: Agent, prompt: str, history=None):
-        """Live activity timeline: thinking lines, tool calls under them, then the answer."""
-        with LiveTimeline() as timeline:
-            async for event in agent.astream(prompt, history=history):
-                timeline.feed(event)
-        return timeline.final
+        """Print tool calls and the streamed answer as plain text."""
+        async for event in agent.astream(prompt, history=history):
+            if event.type == "tool_call_done":
+                print(f"\n[tool] {event.tool_name}({event.arguments})", flush=True)
+            elif event.type == "text":
+                print(event.content, end="", flush=True)
+        print()
 
     async def main() -> None:
         registry = ToolRegistry()
