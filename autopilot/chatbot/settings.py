@@ -45,6 +45,13 @@ class ChatbotSettings(BaseModel):
     # Short-term memory
     history_messages: int = 40
     history_chars: int = 60_000
+    # Running summary of long chats: once the messages after the summary pass
+    # summary_trigger_chars (or history_messages), older turns are folded into
+    # it, keeping about summary_keep_chars of the newest verbatim.
+    summary: bool = True
+    summary_trigger_chars: int = 40_000
+    summary_keep_chars: int = 12_000
+    summary_model: str | None = None  # defaults to the chat model
 
     # MCP. Empty path disables MCP; a missing file is skipped with a warning.
     mcp_config: str = "mcp.json"
@@ -89,6 +96,10 @@ class ChatbotSettings(BaseModel):
             db_pool_max=_int("AUTOPILOT_DB_POOL_MAX", d.db_pool_max),
             history_messages=_int("AUTOPILOT_HISTORY_MESSAGES", d.history_messages),
             history_chars=_int("AUTOPILOT_HISTORY_CHARS", d.history_chars),
+            summary=_bool("AUTOPILOT_SUMMARY", d.summary),
+            summary_trigger_chars=_int("AUTOPILOT_SUMMARY_TRIGGER_CHARS", d.summary_trigger_chars),
+            summary_keep_chars=_int("AUTOPILOT_SUMMARY_KEEP_CHARS", d.summary_keep_chars),
+            summary_model=os.getenv("AUTOPILOT_SUMMARY_MODEL") or None,
             mcp_config=os.getenv("AUTOPILOT_MCP_CONFIG", d.mcp_config),
             max_iterations=_int("AUTOPILOT_MAX_ITERATIONS", d.max_iterations),
             tool_timeout=_float("AUTOPILOT_TOOL_TIMEOUT", d.tool_timeout),

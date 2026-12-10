@@ -23,12 +23,12 @@ from typing import Any
 import asyncpg
 
 from autopilot.llm.message import ChatMessage
-from autopilot.memory.backend import DEFAULT_SESSION_TITLE, Session, StoredMessage
+from autopilot.memory.backend import DEFAULT_SESSION_TITLE, Session, StoredMessage, Summary
 from autopilot.memory.serialization import message_from_dict, message_to_dict
 
 _MIGRATION_LOCK = 0x6175746F70696C6F  # "autopilo"
 
-_TABLES = ("chat_sessions", "chat_messages")
+_TABLES = ("chat_sessions", "chat_messages", "chat_summaries")
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS chat_sessions (
@@ -51,6 +51,15 @@ CREATE TABLE IF NOT EXISTS chat_messages (
 );
 CREATE INDEX IF NOT EXISTS chat_messages_session_id
     ON chat_messages (session_id, id DESC);
+
+-- One running summary per session, of its messages up to through_id.
+CREATE TABLE IF NOT EXISTS chat_summaries (
+    session_id uuid PRIMARY KEY REFERENCES chat_sessions (id) ON DELETE CASCADE,
+    user_id text NOT NULL,
+    summary text NOT NULL,
+    through_id bigint NOT NULL,
+    updated_at timestamptz NOT NULL DEFAULT now()
+);
 """
 
 
@@ -252,6 +261,11 @@ class PostgresBackend:
                 "DELETE FROM chat_messages WHERE session_id = $1 AND user_id = $2 AND id >= $3",
                 sid, user_id, first,
             )
+            await conn.execute(
+                "DELETE FROM chat_summaries WHERE session_id = $1 AND user_id = $2 "
+                "AND through_id >= $3",
+                sid, user_id, first,
+            )
             await conn.execute("UPDATE chat_sessions SET updated_at = now() WHERE id = $1", sid)
         return int(status.split()[-1])
 
@@ -276,3 +290,69 @@ class PostgresBackend:
             StoredMessage(row["id"], session_id, message_from_dict(row["body"]), row["created_at"])
             for row in reversed(rows)
         ]
+
+    async def messages_after(
+        self, user_id: str, session_id: str, after_id: int, limit: int
+    ) -> list[StoredMessage]:
+        sid = _uuid(session_id)
+        if sid is None:
+            raise KeyError("unknown session")
+        async with self._acquire() as conn, conn.transaction():
+            await self._as_user(conn, user_id)
+            if not await conn.fetchval(
+                "SELECT 1 FROM chat_sessions WHERE id = $1 AND user_id = $2", sid, user_id
+            ):
+                raise KeyError("unknown session")
+            rows = await conn.fetch(
+                "SELECT id, body, created_at FROM chat_messages "
+                "WHERE session_id = $1 AND user_id = $2 AND id > $3 ORDER BY id DESC LIMIT $4",
+                sid, user_id, after_id, limit,
+            )
+        return [
+            StoredMessage(row["id"], session_id, message_from_dict(row["body"]), row["created_at"])
+            for row in reversed(rows)
+        ]
+
+    # ------------------------------------------------------------ summary
+    async def get_summary(self, user_id: str, session_id: str) -> Summary | None:
+        sid = _uuid(session_id)
+        if sid is None:
+            return None
+        async with self._acquire() as conn, conn.transaction():
+            await self._as_user(conn, user_id)
+            row = await conn.fetchrow(
+                "SELECT summary, through_id, updated_at FROM chat_summaries "
+                "WHERE session_id = $1 AND user_id = $2",
+                sid, user_id,
+            )
+        return Summary(row["summary"], row["through_id"], row["updated_at"]) if row else None
+
+    async def save_summary(
+        self, user_id: str, session_id: str, text: str, through_id: int
+    ) -> bool:
+        sid = _uuid(session_id)
+        if sid is None:
+            return False
+        async with self._acquire() as conn, conn.transaction():
+            await self._as_user(conn, user_id)
+            # Same row lock as append and truncate: an edit can't slip in between
+            # the check below and the write.
+            if not await conn.fetchval(
+                "SELECT 1 FROM chat_sessions WHERE id = $1 AND user_id = $2 FOR UPDATE",
+                sid, user_id,
+            ):
+                return False
+            if not await conn.fetchval(
+                "SELECT 1 FROM chat_messages WHERE session_id = $1 AND user_id = $2 AND id = $3",
+                sid, user_id, through_id,
+            ):
+                return False
+            status = await conn.execute(
+                "INSERT INTO chat_summaries (session_id, user_id, summary, through_id) "
+                "VALUES ($1, $2, $3, $4) "
+                "ON CONFLICT (session_id) DO UPDATE SET summary = EXCLUDED.summary, "
+                "through_id = EXCLUDED.through_id, updated_at = now() "
+                "WHERE chat_summaries.through_id < EXCLUDED.through_id",
+                sid, user_id, text, through_id,
+            )
+        return bool(status.endswith(" 1"))

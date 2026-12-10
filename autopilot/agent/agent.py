@@ -550,5 +550,6 @@ if __name__ == "__main__":
             tool_timeout=10,
         )
 
-        await stream_run(agent, "Use the add tool for every addition. Compute 17.5 + 24.25, 100 + 250.5, and 3.14 + 2.86. Then add those three results together and tell me the total.")
+        await stream_run(agent, "Use the add tool for every addition. Compute 17.5 + 24.25, 100 + 250.5, and 3.14 + 2.86. " \
+                                "Then add those three results together and tell me the total.")
     asyncio.run(main())

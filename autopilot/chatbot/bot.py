@@ -19,6 +19,7 @@ from autopilot.llm.types import StreamEvent
 from autopilot.mcp import MCPManager, MCPServerConfig, load_config
 from autopilot.memory.backend import DEFAULT_SESSION_TITLE, MemoryBackend
 from autopilot.memory.serialization import message_to_dict
+from autopilot.middleware.summarize import SummarizationMiddleware, summary_note
 from autopilot.middleware.tracing import trace_turn
 from autopilot.tools.registry import ToolRegistry
 
@@ -91,6 +92,7 @@ class Chatbot:
         history_chars: int = 60_000,
         approval_callback: ToolApprovalCallback | None = None,
         agent_options: dict[str, Any] | None = None,
+        summarizer: SummarizationMiddleware | None = None,
     ) -> None:
         self.model = model
         self.backend = backend
@@ -100,6 +102,9 @@ class Chatbot:
         self._loaded_tools: dict[str, LoadedTools] = {}
         self.history_messages = history_messages
         self.history_chars = history_chars
+        # Folds older turns of long chats into a running summary (None: older
+        # turns beyond the history limits are simply not sent).
+        self.summarizer = summarizer
         self.approval_callback = approval_callback
         # Tool calls from one model response run in parallel unless overridden.
         self.agent_options = {"concurrent_tool_calls": True, **(agent_options or {})}
@@ -144,6 +149,21 @@ class Chatbot:
             logger.warning("AUTOPILOT_DATABASE_URL is not set: memory is in-process only")
             backend = InMemoryBackend()
 
+        summarizer = None
+        if settings.summary:
+            summary_model = model
+            if settings.summary_model:
+                summary_model = ChatOpenAI(
+                    model=settings.summary_model,  # type: ignore[arg-type]
+                    middlewares=[TracingMiddleware()],
+                )
+            summarizer = SummarizationMiddleware(
+                summary_model,
+                trigger_chars=settings.summary_trigger_chars,
+                trigger_messages=settings.history_messages,
+                keep_chars=settings.summary_keep_chars,
+            )
+
         return cls(
             model,
             backend,
@@ -158,6 +178,7 @@ class Chatbot:
                 "tool_retries": settings.tool_retries,
                 "raise_on_max_iterations": False,
             },
+            summarizer=summarizer,
         )
 
     # ------------------------------------------------------------ lifecycle
@@ -166,6 +187,8 @@ class Chatbot:
         try:
             await self.backend.setup()
             stack.push_async_callback(self.backend.close)
+            if self.summarizer is not None:
+                stack.push_async_callback(self.summarizer.aclose)
             self.mcp = await stack.enter_async_context(MCPManager(self.mcp_servers, self.registry))
         except BaseException:
             await stack.aclose()
@@ -192,7 +215,7 @@ class Chatbot:
         """Drop per-chat state for a deleted session."""
         self._loaded_tools.pop(session_id, None)
 
-    def _instructions(self) -> str:
+    def _instructions(self, summary: str | None = None) -> str:
         parts = [
             self.system_prompt,
             f"Today is {datetime.now(UTC):%A, %d %B %Y} (UTC).",
@@ -200,6 +223,9 @@ class Chatbot:
         mcp_notes = self.mcp.instructions() if self.mcp else ""
         if mcp_notes:
             parts.append(f"# Connected services (MCP)\n{mcp_notes}")
+        # Last, so the rest of the prefix stays cached when the summary changes.
+        if summary:
+            parts.append(summary_note(summary))
         return "\n\n".join(parts)
 
     async def astream(
@@ -221,7 +247,13 @@ class Chatbot:
         if session is None:
             raise KeyError("unknown session")
 
-        stored = await self.backend.recent_messages(user_id, session_id, self.history_messages)
+        # With a summary: the summary plus the messages after it. Without one:
+        # the last messages. Either way trim_history is the hard size limit.
+        summary: str | None = None
+        if self.summarizer is not None:
+            summary, stored = await self.summarizer.context(self.backend, user_id, session_id)
+        else:
+            stored = await self.backend.recent_messages(user_id, session_id, self.history_messages)
         history = trim_history([s.message for s in stored], self.history_chars)
 
         registry = ToolRegistry(list(self.registry), isolated=True)
@@ -230,7 +262,7 @@ class Chatbot:
             self.model,
             tools=tools,
             registry=registry,
-            system_prompt=self._instructions(),
+            system_prompt=self._instructions(summary),
             approval_callback=approval_callback or self.approval_callback,
             **self.agent_options,
         )
@@ -264,8 +296,10 @@ class Chatbot:
                     # result.messages = [system] + history + this turn's messages.
                     new_messages = result.messages[len(history) + 1 :]
                     await self.backend.append_messages(user_id, session_id, new_messages)
-                    if session.title == DEFAULT_SESSION_TITLE and not stored:
+                    if session.title == DEFAULT_SESSION_TITLE and not stored and summary is None:
                         await self.backend.rename_session(user_id, session_id, make_title(text))
+                    if self.summarizer is not None:
+                        self.summarizer.schedule(self.backend, user_id, session_id)
                 yield event
 
     async def ask(self, user_id: str, session_id: str, text: str) -> str | None:

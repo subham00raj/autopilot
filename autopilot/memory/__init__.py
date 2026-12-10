@@ -5,6 +5,7 @@ from autopilot.memory.backend import (
     MemoryBackend,
     Session,
     StoredMessage,
+    Summary,
 )
 from autopilot.memory.base import BaseMemory
 from autopilot.memory.inmemory import InMemoryBackend
@@ -20,6 +21,7 @@ __all__ = [
     "NullMemory",
     "Session",
     "StoredMessage",
+    "Summary",
     "message_from_dict",
     "message_to_dict",
 ]

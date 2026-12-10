@@ -17,12 +17,8 @@ interface Props {
 }
 
 export default function AssistantMessage({ turn, canRegenerate, onRegenerate, onDecide, onAsk }: Props) {
-  const waiting = turn.activity.flatMap((a) =>
-    a.kind === "tool" && a.step.approval?.state === "pending" ? [a.step] : [],
-  );
-  const toolRunning = turn.activity.some((a) => a.kind === "tool" && !a.step.done);
-  const active = turn.streaming && (turn.thinkMs === undefined || toolRunning);
-  const showActivity = turn.activity.length > 0 || active;
+  const { parts } = turn;
+  const lastText = parts.findLastIndex((p) => p.kind === "text");
 
   return (
     <motion.div
@@ -32,34 +28,53 @@ export default function AssistantMessage({ turn, canRegenerate, onRegenerate, on
       transition={{ type: "spring", stiffness: 320, damping: 30 }}
     >
       <div className="assistant-body">
+        {/* Waiting for the first thought: an empty, working line. */}
         <AnimatePresence initial={false}>
-          {showActivity && (
-            <motion.div
-              initial={{ opacity: 0, height: 0 }}
-              animate={{ opacity: 1, height: "auto" }}
-              exit={{ opacity: 0, height: 0 }}
-            >
-              <ActivityBlock
-                activity={turn.activity}
-                active={active}
-                startedAt={turn.startedAt}
-                thinkMs={turn.thinkMs}
-              />
+          {turn.streaming && parts.length === 0 && (
+            <motion.div key="waiting" initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: "auto" }} exit={{ opacity: 0, height: 0 }}>
+              <ActivityBlock activity={[]} active startedAt={turn.startedAt} />
             </motion.div>
           )}
         </AnimatePresence>
 
-        <AnimatePresence initial={false}>
-          {waiting.map((step) => (
-            <ApprovalCard key={step.approval!.id} step={step} onDecide={onDecide} />
-          ))}
-        </AnimatePresence>
-
-        {turn.text && (
-          <div className="md">
-            <MarkdownView text={turn.text} onAsk={onAsk} />
-          </div>
-        )}
+        {/* The reply in the order it happened: each group of steps is its own
+            line, with the text written in between. */}
+        {parts.map((part, i) => {
+          if (part.kind === "text") {
+            const live = turn.streaming && i === parts.length - 1;
+            return (
+              <div key={`t${i}`} className={`md ${live ? "is-live" : ""}`}>
+                <MarkdownView text={part.text} onAsk={i === lastText ? onAsk : undefined} />
+              </div>
+            );
+          }
+          const running = part.items.some((a) => a.kind === "tool" && !a.step.done);
+          const open = turn.streaming && i === parts.length - 1 && part.endedAt === undefined;
+          const waiting = part.items.flatMap((a) =>
+            a.kind === "tool" && a.step.approval?.state === "pending" ? [a.step] : [],
+          );
+          return (
+            <div key={`s${i}`}>
+              <motion.div initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: "auto" }}>
+                <ActivityBlock
+                  activity={part.items}
+                  active={turn.streaming && (open || running)}
+                  startedAt={part.startedAt}
+                  thinkMs={
+                    part.endedAt !== undefined && part.startedAt !== undefined
+                      ? part.endedAt - part.startedAt
+                      : undefined
+                  }
+                />
+              </motion.div>
+              <AnimatePresence initial={false}>
+                {waiting.map((step) => (
+                  <ApprovalCard key={step.approval!.id} step={step} onDecide={onDecide} />
+                ))}
+              </AnimatePresence>
+            </div>
+          );
+        })}
 
         <AnimatePresence initial={false}>
           {turn.reconnecting && (

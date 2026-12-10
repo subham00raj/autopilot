@@ -1,6 +1,8 @@
 """Storage interface for chatbot memory.
 
 Short-term memory is the conversation itself: sessions and their messages.
+A long conversation also has a running summary of its older messages; the
+messages themselves are always kept.
 
 Every method takes ``user_id`` and only ever touches that user's rows, so a
 caller cannot read or change another user's data by guessing an id.
@@ -34,6 +36,15 @@ class StoredMessage:
     created_at: datetime
 
 
+@dataclass(slots=True)
+class Summary:
+    """A summary of a session's messages up to and including ``through_id``."""
+
+    text: str
+    through_id: int
+    updated_at: datetime
+
+
 @runtime_checkable
 class MemoryBackend(Protocol):
     async def setup(self) -> None:
@@ -63,8 +74,24 @@ class MemoryBackend(Protocol):
     ) -> list[StoredMessage]:
         """The last ``limit`` messages of a session, oldest first."""
 
+    async def messages_after(
+        self, user_id: str, session_id: str, after_id: int, limit: int
+    ) -> list[StoredMessage]:
+        """The last ``limit`` messages with an id above ``after_id``, oldest first."""
+
     async def truncate_from_turn(self, user_id: str, session_id: str, turn: int) -> int:
         """Delete the session's ``turn``-th user message (0-based) and every message
-        after it, to edit or regenerate from there. Returns how many were deleted;
+        after it, to edit or regenerate from there. A summary that covers any
+        deleted message is deleted too. Returns how many messages were deleted;
         raises KeyError if the session is not this user's."""
+
+    # ------------------------------------------------------------ summary
+    async def get_summary(self, user_id: str, session_id: str) -> Summary | None: ...
+
+    async def save_summary(
+        self, user_id: str, session_id: str, text: str, through_id: int
+    ) -> bool:
+        """Store the session's summary of messages up to ``through_id``. Refused
+        (False) when that message no longer exists (the chat was edited in the
+        meantime) or a summary already covers more."""
 

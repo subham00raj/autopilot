@@ -8,7 +8,7 @@ from dataclasses import replace
 from datetime import UTC, datetime
 
 from autopilot.llm.message import ChatMessage
-from autopilot.memory.backend import DEFAULT_SESSION_TITLE, Session, StoredMessage
+from autopilot.memory.backend import DEFAULT_SESSION_TITLE, Session, StoredMessage, Summary
 
 
 def _now() -> datetime:
@@ -19,6 +19,7 @@ class InMemoryBackend:
     def __init__(self) -> None:
         self._sessions: dict[str, Session] = {}
         self._messages: dict[str, list[StoredMessage]] = {}
+        self._summaries: dict[str, Summary] = {}
         self._next_message_id = 1
         self._lock = asyncio.Lock()
 
@@ -62,6 +63,7 @@ class InMemoryBackend:
             return False
         del self._sessions[session_id]
         del self._messages[session_id]
+        self._summaries.pop(session_id, None)
         return True
 
     # ------------------------------------------------------------ short-term memory
@@ -97,6 +99,38 @@ class InMemoryBackend:
                 return 0
             cut = user_positions[turn]
             deleted = len(messages) - cut
+            summary = self._summaries.get(session_id)
+            if summary is not None and summary.through_id >= messages[cut].id:
+                del self._summaries[session_id]
             del messages[cut:]
             session.updated_at = _now()
             return deleted
+
+    async def messages_after(
+        self, user_id: str, session_id: str, after_id: int, limit: int
+    ) -> list[StoredMessage]:
+        if self._owned(user_id, session_id) is None:
+            raise KeyError("unknown session")
+        newer = [m for m in self._messages[session_id] if m.id > after_id]
+        return newer[-limit:] if limit > 0 else []
+
+    # ------------------------------------------------------------ summary
+    async def get_summary(self, user_id: str, session_id: str) -> Summary | None:
+        if self._owned(user_id, session_id) is None:
+            return None
+        summary = self._summaries.get(session_id)
+        return replace(summary) if summary else None
+
+    async def save_summary(
+        self, user_id: str, session_id: str, text: str, through_id: int
+    ) -> bool:
+        async with self._lock:
+            if self._owned(user_id, session_id) is None:
+                return False
+            if not any(m.id == through_id for m in self._messages[session_id]):
+                return False
+            current = self._summaries.get(session_id)
+            if current is not None and current.through_id >= through_id:
+                return False
+            self._summaries[session_id] = Summary(text, through_id, _now())
+            return True

@@ -1,31 +1,41 @@
-import type { Activity, ApiMessage, AssistantTurn, Step, Turn } from "./types";
+import type { ApiMessage, AssistantTurn, Part, Step, Turn } from "./types";
 
 /**
- * Fold stored messages into what the UI shows: user bubbles, and assistant
- * replies that carry the tool calls made on the way to them.
+ * Fold stored messages into what the UI shows: a user bubble per question,
+ * then one reply holding, in order, the tool calls made and the text written
+ * between them (an assistant message's text comes before its tool calls).
  */
 export function toTurns(messages: ApiMessage[]): Turn[] {
   const turns: Turn[] = [];
-  let pending: Activity[] = [];
+  let reply: AssistantTurn | null = null;
   const byId = new Map<string, Step>();
 
-  const flush = (key: string, text: string) => {
-    const turn: AssistantTurn = { kind: "assistant", key, text, activity: pending, streaming: false };
-    turns.push(turn);
-    pending = [];
+  const current = (key: string): AssistantTurn => {
+    if (!reply) {
+      reply = { kind: "assistant", key, text: "", parts: [], streaming: false };
+      turns.push(reply);
+    }
+    return reply;
   };
 
   for (const m of messages) {
     if (m.role === "user") {
-      if (pending.length) flush(`a-${m.id}-steps`, "");
+      reply = null;
       turns.push({ kind: "user", key: `u-${m.id}`, text: m.content });
     } else if (m.role === "assistant") {
+      const turn = current(`a-${m.id}`);
+      const text = m.content.trim();
+      if (text) {
+        turn.parts.push({ kind: "text", text });
+        turn.text = turn.text ? `${turn.text}\n\n${text}` : text;
+      }
       for (const call of m.tool_calls) {
         const step: Step = { id: call.id, name: call.name, args: call.arguments, done: true };
         byId.set(call.id, step);
-        pending.push({ kind: "tool", step });
+        const last: Part | undefined = turn.parts.at(-1);
+        if (last?.kind === "steps") last.items.push({ kind: "tool", step });
+        else turn.parts.push({ kind: "steps", items: [{ kind: "tool", step }] });
       }
-      if (m.content.trim()) flush(`a-${m.id}`, m.content);
     } else if (m.role === "tool" && m.tool_call_id) {
       const step = byId.get(m.tool_call_id);
       if (step) {
@@ -34,7 +44,6 @@ export function toTurns(messages: ApiMessage[]): Turn[] {
       }
     }
   }
-  if (pending.length) flush("a-tail", "");
   return turns;
 }
 

@@ -49,19 +49,30 @@ export interface Step {
 
 export type Activity = { kind: "thought"; text: string } | { kind: "tool"; step: Step };
 
+/** A reply in the order it happened: groups of thoughts and tool calls, with
+ *  the text written between them. */
+export type Part =
+  | {
+      kind: "steps";
+      items: Activity[];
+      /** When this group started and ended, to time it (live replies only). */
+      startedAt?: number;
+      endedAt?: number;
+    }
+  | { kind: "text"; text: string };
+
 export type Turn =
   | { kind: "user"; key: string; text: string }
   | {
       kind: "assistant";
       key: string;
+      /** All the reply's text (for copying), also kept in order in ``parts``. */
       text: string;
-      /** Thoughts and tool calls, in the order they happened. Thoughts are
-       *  only streamed live; stored conversations have tool calls only. */
-      activity: Activity[];
-      /** When the request was sent, to time the thinking. */
+      /** Step groups and text, in the order they happened. Thoughts are only
+       *  streamed live; stored conversations have tool calls only. */
+      parts: Part[];
+      /** When the request was sent, to time the first group of steps. */
       startedAt?: number;
-      /** How long it thought before answering; unset while still thinking. */
-      thinkMs?: number;
       streaming: boolean;
       /** The connection dropped and the reply is being picked up again. */
       reconnecting?: boolean;

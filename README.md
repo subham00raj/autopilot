@@ -236,6 +236,9 @@ Production checklist:
 | `AUTOPILOT_DATABASE_URL` | unset (in-process) | Postgres DSN |
 | `AUTOPILOT_MCP_CONFIG` | `mcp.json` | MCP servers file; empty disables |
 | `AUTOPILOT_HISTORY_MESSAGES` / `AUTOPILOT_HISTORY_CHARS` | `40` / `60000` | Conversation window |
+| `AUTOPILOT_SUMMARY` | `1` | Summarize older turns of long chats (all messages stay stored) |
+| `AUTOPILOT_SUMMARY_TRIGGER_CHARS` / `AUTOPILOT_SUMMARY_KEEP_CHARS` | `40000` / `12000` | Summarize once the unsummarized messages pass this size (or `AUTOPILOT_HISTORY_MESSAGES` messages); keep about this much of the newest verbatim |
+| `AUTOPILOT_SUMMARY_MODEL` | chat model | Model that writes the summaries |
 | `AUTOPILOT_ALLOW_WRITE_TOOLS` | off | Allow non read-only MCP tools without asking |
 | `AUTOPILOT_APPROVAL_TIMEOUT` | 300 | Seconds to wait for an approval before denying |
 | `AUTOPILOT_TOOL_TIMEOUT` | 30 | Seconds each tool-call attempt may take |

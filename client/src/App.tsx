@@ -7,8 +7,9 @@ import Conversation from "./components/Conversation";
 import { Greeting, Suggestions } from "./components/EmptyState";
 import Sidebar from "./components/Sidebar";
 import Toast from "./components/Toast";
+import { addActivity, addText, allSteps, closeSteps, lastThought, mapSteps } from "./parts";
 import { toTurns } from "./turns";
-import type { Activity, Approval, ApprovalDecision, AssistantTurn, Session, Turn } from "./types";
+import type { Approval, ApprovalDecision, AssistantTurn, Session, Turn } from "./types";
 
 function describe(error: unknown): string {
   if (error instanceof ApiError) {
@@ -52,10 +53,6 @@ function cutAtUserTurn(turns: Turn[], index: number): Turn[] {
   return turns;
 }
 
-// Thinking ends when the answer starts (or the turn ends).
-const stopThinking = (a: AssistantTurn): AssistantTurn =>
-  a.thinkMs === undefined ? { ...a, thinkMs: Date.now() - (a.startedAt ?? Date.now()) } : a;
-
 const APPROVAL_STATES: Approval["state"][] = ["approve", "deny", "always", "timeout", "cancelled"];
 
 /** Set the approval of every tool step that ``match``es. */
@@ -63,14 +60,8 @@ const withApproval = (
   a: AssistantTurn,
   match: (approval: Approval | undefined) => boolean,
   update: (approval: Approval | undefined) => Approval,
-): AssistantTurn => ({
-  ...a,
-  activity: a.activity.map<Activity>((x) =>
-    x.kind === "tool" && match(x.step.approval)
-      ? { kind: "tool", step: { ...x.step, approval: update(x.step.approval) } }
-      : x,
-  ),
-});
+): AssistantTurn =>
+  mapSteps(a, (step) => (match(step.approval) ? { ...step, approval: update(step.approval) } : undefined));
 
 let turnCounter = 0;
 
@@ -191,8 +182,6 @@ export default function App() {
     let lastId = 0;
     let finished = false;
     let reconnecting = false;
-    // Text after a tool call starts a new paragraph.
-    let afterTool = false;
     const patch = (fn: (a: AssistantTurn) => AssistantTurn) => current && patchTurn(current, fn);
 
     const on: StreamHandlers = {
@@ -212,67 +201,40 @@ export default function App() {
         setTurns((t) => [
           ...t,
           { kind: "user", key: `live-u-${n}`, text: message },
-          { kind: "assistant", key: k, text: "", activity: [], startedAt: Date.now(), streaming: true },
+          { kind: "assistant", key: k, text: "", parts: [], startedAt: Date.now(), streaming: true },
         ]);
       },
-      onText: (delta) => {
-        const gap = afterTool;
-        afterTool = false;
-        patch((a) => ({
-          ...stopThinking(a),
-          text: gap && a.text ? `${a.text}\n\n${delta}` : a.text + delta,
-        }));
-      },
+      // Text and steps go into the reply in arrival order: text after a group
+      // of steps ends it, and a thought or tool call after text starts a new one.
+      onText: (delta) => patch((a) => addText(a, delta)),
       onThinking: (title) =>
-        patch((a) => {
-          const last = a.activity.at(-1);
-          if (!title.trim() || (last?.kind === "thought" && last.text === title)) return a;
-          return { ...a, activity: [...a.activity, { kind: "thought", text: title }] };
-        }),
-      onToolCall: (call) => {
-        afterTool = true;
-        patch((a) => ({
-          ...a,
-          activity: [
-            ...a.activity,
-            { kind: "tool", step: { id: call.id, name: call.name, args: call.arguments, done: false } },
-          ],
-        }));
-      },
+        patch((a) =>
+          !title.trim() || lastThought(a) === title ? a : addActivity(a, { kind: "thought", text: title }),
+        ),
+      onToolCall: (call) =>
+        patch((a) =>
+          addActivity(a, { kind: "tool", step: { id: call.id, name: call.name, args: call.arguments, done: false } }),
+        ),
       onToolResult: (callId, content, isError) =>
-        patch((a) => ({
-          ...a,
-          activity: a.activity.map<Activity>((x) =>
-            x.kind === "tool" && x.step.id === callId
-              ? { kind: "tool", step: { ...x.step, result: content, done: true, failed: isError, retry: undefined } }
-              : x,
+        patch((a) =>
+          mapSteps(a, (step) =>
+            step.id === callId
+              ? { ...step, result: content, done: true, failed: isError, retry: undefined }
+              : undefined,
           ),
-        })),
+        ),
       onToolRetry: (callId, attempt, attempts, reason) =>
-        patch((a) => ({
-          ...a,
-          activity: a.activity.map<Activity>((x) =>
-            x.kind === "tool" && x.step.id === callId
-              ? { kind: "tool", step: { ...x.step, retry: { attempt, attempts, reason } } }
-              : x,
-          ),
-        })),
+        patch((a) =>
+          mapSteps(a, (step) => (step.id === callId ? { ...step, retry: { attempt, attempts, reason } } : undefined)),
+        ),
       onApprovalRequest: (req) =>
         patch((a) => {
           const approval: Approval = { id: req.id, state: "pending", args: req.arguments };
-          const known = a.activity.some((x) => x.kind === "tool" && x.step.id === req.tool_call_id);
-          if (!known) {
+          if (!allSteps(a).some((step) => step.id === req.tool_call_id)) {
             const step = { id: req.tool_call_id, name: req.name, args: req.arguments, done: false, approval };
-            return { ...a, activity: [...a.activity, { kind: "tool", step }] };
+            return addActivity(a, { kind: "tool", step });
           }
-          return {
-            ...a,
-            activity: a.activity.map<Activity>((x) =>
-              x.kind === "tool" && x.step.id === req.tool_call_id
-                ? { kind: "tool", step: { ...x.step, approval } }
-                : x,
-            ),
-          };
+          return mapSteps(a, (step) => (step.id === req.tool_call_id ? { ...step, approval } : undefined));
         }),
       onApprovalResult: (approvalId, decision) => {
         const state = APPROVAL_STATES.find((s) => s === decision) ?? "deny";
@@ -286,7 +248,7 @@ export default function App() {
       },
       onDone: (output) => {
         finished = true;
-        patch((a) => ({ ...a, text: a.text || output }));
+        patch((a) => (a.text || !output ? a : addText(a, output)));
       },
       onError: (message) => {
         finished = true;
@@ -328,24 +290,13 @@ export default function App() {
       }
     } finally {
       patch((a) => ({
-        ...stopThinking(a),
+        ...mapSteps(closeSteps(a), (step) => ({
+          ...step,
+          done: true,
+          approval: step.approval?.state === "pending" ? { ...step.approval, state: "cancelled" } : step.approval,
+        })),
         streaming: false,
         reconnecting: false,
-        activity: a.activity.map<Activity>((x) =>
-          x.kind === "tool"
-            ? {
-                kind: "tool",
-                step: {
-                  ...x.step,
-                  done: true,
-                  approval:
-                    x.step.approval?.state === "pending"
-                      ? { ...x.step.approval, state: "cancelled" }
-                      : x.step.approval,
-                },
-              }
-            : x,
-        ),
       }));
       if (abortRef.current === controller) {
         abortRef.current = null;
@@ -364,7 +315,7 @@ export default function App() {
     setTurns((t) => [
       ...(replaceFromTurn === null ? t : cutAtUserTurn(t, replaceFromTurn)),
       { kind: "user", key: `live-u-${n}`, text },
-      { kind: "assistant", key, text: "", activity: [], startedAt: Date.now(), streaming: true },
+      { kind: "assistant", key, text: "", parts: [], startedAt: Date.now(), streaming: true },
     ]);
     setBusy(true);
 
@@ -377,7 +328,7 @@ export default function App() {
         setActiveId(id);
         setSessions((list) => [session, ...(list ?? [])]);
       } catch (error) {
-        patchTurn(key, (a) => ({ ...a, streaming: false, thinkMs: 0, error: describe(error) }));
+        patchTurn(key, (a) => ({ ...closeSteps(a), streaming: false, error: describe(error) }));
         setBusy(false);
         return;
       }
